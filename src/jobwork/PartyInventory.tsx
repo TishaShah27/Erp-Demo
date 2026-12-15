@@ -8,6 +8,8 @@ import { fmtNum } from '../components/format';
 import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
 import type { ERPState } from '../store/types';
+import { useReceipts } from './receipts';
+import { usePartyUse, type PartyUse } from './partyStock';
 
 export { lineText } from './lineText';
 
@@ -39,8 +41,10 @@ interface Row {
  * migration 99) counts what was dispatched back instead. It is its own ledger — nothing here is in, or comes from, our Raw Material
  * Inventory. Batches on OUR material are left out (that stock is ours and is in Raw Inventory).
  */
-export function buildPartyInventory(s: ERPState): Row[] {
+export function buildPartyInventory(s: ERPState, use: PartyUse[] = []): Row[] {
   const m = new Map<string, Row>();
+  // job cards made from + New Job Card → Party Material took their KG from the stock when they were made (migration 114): not a receipt, and what they used is in `use`
+  const fromStock = new Set(use.filter((u) => u.kind === 'cut').map((u) => u.jobNo));
   for (const w of s.jobWork) {
     if (w.materialSource !== 'customer') continue;
     const job = s.jobs.find((j) => j.jobNo === w.jobNo);
@@ -51,6 +55,10 @@ export function buildPartyInventory(s: ERPState): Row[] {
     const key = `${party.toLowerCase()}|${material.toLowerCase()}|${size ?? ''}`;
     const r = m.get(key) ?? { party, material, size, item: w.itemName || '', jobs: [], recvKg: 0, recvPcs: 0, pcsEstimated: false, cutKg: 0, dispKg: 0, dispPcs: 0, usedKg: 0 };
     r.jobs.push(w.jobNo);
+    if (fromStock.has(w.jobNo)) {
+      m.set(key, r);
+      continue;
+    }
     r.recvKg += w.receivedWeight ?? 0;
     r.recvPcs += w.receivedQty;
     r.pcsEstimated ||= !!w.qtyEstimated;
@@ -68,6 +76,13 @@ export function buildPartyInventory(s: ERPState): Row[] {
     if (!r.item && w.itemName) r.item = w.itemName;
     m.set(key, r);
   }
+  for (const u of use) {
+    const key = `${u.party.toLowerCase()}|${u.material.toLowerCase()}|${u.sizeMm ?? ''}`;
+    const r = m.get(key) ?? { party: u.party, material: u.material, size: u.sizeMm ?? undefined, item: '', jobs: [], recvKg: 0, recvPcs: 0, pcsEstimated: false, cutKg: 0, dispKg: 0, dispPcs: 0, usedKg: 0 };
+    r.usedKg += u.kg;
+    if (u.kind === 'cut') r.cutKg += u.kg;
+    m.set(key, r);
+  }
   return [...m.values()].sort((a, b) => a.party.localeCompare(b.party) || a.material.localeCompare(b.material) || (a.size ?? 0) - (b.size ?? 0));
 }
 
@@ -76,7 +91,28 @@ export function PartyInventory() {
   const [q, setQ] = useState('');
   const [onlyPending, setOnlyPending] = useState(true);
   const party = canSee('party_names');
-  const all = useMemo(() => buildPartyInventory(state), [state]);
+  const rc = useReceipts();
+  const use = usePartyUse();
+  // material received but not yet started (Do Job Work not pressed) is already ours to account for: it is in the list as soon as it is received
+  const all = useMemo(() => {
+    const extra: Row[] = rc.items.flatMap((r) =>
+      r.lines.map((l: Record<string, any>) => ({
+        party: r.customer || '—',
+        material: 'Waiting for Do Job Work',
+        size: undefined,
+        item: `${String(l.item_name ?? '')} · ${r.receiptNo}`,
+        jobs: [],
+        recvKg: Number(l.received_weight) || 0,
+        recvPcs: 0,
+        pcsEstimated: false,
+        cutKg: 0,
+        dispKg: 0,
+        dispPcs: 0,
+        usedKg: 0,
+      })),
+    );
+    return [...buildPartyInventory(state, use), ...extra];
+  }, [state, rc.items, use]);
   const bal = (r: Row) => r.recvKg - r.usedKg;
   const rows = all
     .filter((r) => !onlyPending || bal(r) > 0.0005)

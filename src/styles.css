@@ -1963,3 +1963,63 @@ label.btn.disabled { opacity: .55; pointer-events: none; }
 main.content:focus { outline: none; }
 .sidebar .nav-item:focus-visible, .sidebar .nav-head:focus-visible { outline: 2px solid #1f8a82; outline-offset: -2px; border-radius: 10px; }
 .tabs .tab:focus-visible { outline: 2px solid #1f8a82; outline-offset: 2px; }
+
+/* "Received back": the items table has its own widths (the item takes what is left, the two quantities a set width) */
+.bag-tbl.jwo-recv { table-layout: fixed; min-width: 460px; }
+.bag-tbl.jwo-recv th:nth-child(1), .bag-tbl.jwo-recv td:nth-child(1) { width: 44px; }
+.bag-tbl.jwo-recv th:nth-child(3), .bag-tbl.jwo-recv td:nth-child(3) { width: 130px; text-align: right; }
+.bag-tbl.jwo-recv th:nth-child(4), .bag-tbl.jwo-recv td:nth-child(4) { width: 170px; }
+.bag-tbl.jwo-recv th:nth-child(5), .bag-tbl.jwo-recv td:nth-child(5) { width: 170px; }
+.bag-tbl.jwo-recv .strong { overflow-wrap: anywhere; }
+.bag-tbl.jwo-recv td { vertical-align: middle; }
+
+/* Crates tracking: the tabs on the left, the search and filters together on the right, on one line */
+.ct-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.ct-toolbar { display: flex; align-items: center; flex-wrap: nowrap; gap: 10px; padding: 0; }
+.ct-toolbar .search { flex: 0 1 300px; min-width: 190px; width: auto; }
+@media (max-width: 760px) { .ct-toolbar { flex-wrap: wrap; width: 100%; } .ct-toolbar .search { flex: 1 1 100%; } }
+
+/* Heat Treatment chart report */
+.htc-fill { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.htc-fill label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.htc-fill .input { width: 74px; }
+.htc-grid { display: grid; grid-template-columns: minmax(260px, 300px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.htc-table .input { width: 100%; }
+.htc-table .input.num { text-align: right; }
+.htc-types { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.htc-chart svg { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 14px; }
+@media (max-width: 900px) { .htc-grid { grid-template-columns: 1fr; } }
+.inline-date { display: inline-flex; align-items: center; gap: 6px; }
+.inline-date .input { width: 150px; }
+.batch-list { display: grid; gap: 4px; }
+.batch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* the search box of a long drop-down list */
+.dd-menu .dd-search { position: sticky; top: -6px; display: block; width: 100%; margin: -6px 0 6px; padding: 9px 12px; border: 0; border-bottom: 1px solid var(--border); border-radius: 12px 12px 0 0; background: var(--surface); font: inherit; font-size: 13.5px; color: var(--text); outline: none; z-index: 1; }
+.dd-menu .dd-item[hidden] { display: none; }
+
+/* SAP: the training library */
+.sap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; padding: 4px 20px 16px; }
+.sap-card { display: flex; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.sap-ic { flex: 0 0 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: var(--primary-50, #e6f4f2); color: #1f8a82; }
+.sap-body { min-width: 0; flex: 1; }
+.sap-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+
+/* Dispatch: item table, optional empty crates and scrap */
+.bag-tbl.disp-items { table-layout: fixed; min-width: 420px; }
+.bag-tbl.disp-items th:first-child, .bag-tbl.disp-items td:first-child { width: 120px; }
+.bag-tbl.disp-items th:last-child, .bag-tbl.disp-items td:last-child { width: 44px; }
+.bag-tbl.disp-items .input { width: 100%; }
+.bag-tbl.disp-items .input.num { text-align: right; }
+.disp-opt { display: flex; gap: 10px; margin: 14px 0 6px; }
+.disp-block { border: 1px solid var(--border); border-left: 4px solid #1f8a82; border-radius: 12px; padding: 12px 14px; margin: 12px 0; background: var(--surface-2); }
+.disp-block-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.disp-block-head .icon-btn { margin-left: auto; }
+.disp-scrap { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: var(--surface); }
+.disp-scrap-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.disp-scrap-head .input { max-width: 320px; }
+.disp-sum { display: flex; gap: 22px; flex-wrap: wrap; padding: 12px 14px; margin-top: 12px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.disp-sum div { display: flex; flex-direction: column; font-size: 12px; color: var(--text-3); }
+.disp-sum b { font-size: 16px; color: var(--text); }
+.disp-net b { color: #1f8a82; }
+.disp-scrap-total b { color: #b45309; }

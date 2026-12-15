@@ -20,6 +20,7 @@ import type { HardnessReport, HardnessScale } from '../store/types';
 import { Badge, Empty, Field, Modal, NumInput, rowTone, Search, FilterMenu, Confirm } from '../components/ui';
 import { tsFor } from '../components/NewJobModal';
 import { printHtml } from '../components/printHtml';
+import { PO_UFLOW_CSS } from '../sales/print';
 import { fmtDate, matches, todayISO } from '../components/format';
 import { DocButtons } from '../export/docOutput';
 import * as docs from '../export/documents';
@@ -466,50 +467,85 @@ export function HardnessForm({ id, jobNo, viewOnly, onClose }: { id?: string; jo
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const ddmmyyyy = (iso: string) => iso.split('-').reverse().join('-');
 
-export const HIR_CSS = `
-.hir,.hir *{font-weight:800!important}
-.hir{background:#fff;color:#000;font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:13px;max-width:760px;margin:0 auto}
-.hir table{border-collapse:collapse;width:100%}
-.hir td,.hir th{border:1.5px solid #243a73;padding:7px 10px;text-align:left;vertical-align:middle}
-.hir .brand{display:flex;align-items:center;justify-content:flex-start}
-.hir .logo-img{height:52px;max-width:260px;width:auto;object-fit:contain;display:block}
-.hir .fmt{font-weight:700;text-align:center}.hir .fmt small{display:block;font-size:11px;margin-top:6px}
-.hir .addr{font-size:12px}.hir .title{text-align:center;font-weight:800;letter-spacing:.02em}
-.hir .lbl{font-weight:700;width:19%}.hir .val{width:31%;font-weight:600;color:#0f1f6b}
-.hir .rd th{text-align:center;font-weight:800}.hir .rd td{text-align:center;height:34px;font-weight:600;color:#0f1f6b}
-.hir .rd td.ok{color:#0a7a3d}.hir .rd td.no{color:#c4161c}
-.hir .foot td{height:92px;vertical-align:bottom;text-align:right;font-weight:600}
-.hir .verdict{margin-top:8px;font-weight:800}.hir .rem{margin-top:6px;font-size:12px;color:#000}
+/** the Hardness Report prints in the same layout as the Purchase Order: the logo and a dark title card, two boxed blocks, a ruled readings table, a coloured result and the signatures */
+export const HIR_CSS =
+  PO_UFLOW_CSS +
+  `
+.hir-ok { color: #0a7a3d !important; font-weight: 700; } .hir-no { color: #c4161c !important; font-weight: 700; }
+.hir-chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 9.5px; font-weight: 700; letter-spacing: .04em; }
+.hir-chip.ok { background: #dcfce7 !important; color: #14532d !important; } .hir-chip.no { background: #fee2e2 !important; color: #7f1d1d !important; }
+.hir-verdict { margin: 16px 0; padding: 12px 16px; border-radius: 4px; border: 1px solid; font-size: 12.5px; font-weight: 700; }
+.hir-verdict.pass { background: #ecfdf3 !important; border-color: #86efac; color: #14532d !important; }
+.hir-verdict.fail { background: #fef2f2 !important; border-color: #fca5a5; color: #7f1d1d !important; }
+.hir-verdict.wait { background: #fffbeb !important; border-color: #fcd34d; color: #78350f !important; }
+.hir-kv { display: grid; grid-template-columns: 38% 62%; row-gap: 4px; }
+.hir-kv span:nth-child(odd) { color: #64748b; font-weight: 600; }
+.hir-kv span:nth-child(even) { color: #0f172a; font-weight: 700; }
 `;
 
 export function sheetHtml(r: HardnessReport) {
   const verdict = hardnessVerdict(r);
+  const F = HARDNESS_FORM;
   const rows = r.readings
     .map((v, i) => {
       const res = readingResult(r, v);
-      return `<tr><td>${i + 1}</td><td>${esc(requiredText(r))}</td><td>${v ?? ''}</td><td class="${res === 'OK' ? 'ok' : res ? 'no' : ''}">${res ?? ''}</td></tr>`;
+      return `<tr><td style="text-align:center">${i + 1}</td><td style="text-align:center">${esc(requiredText(r))}</td><td style="text-align:center;font-weight:700">${v ?? ''}</td><td style="text-align:center">${res ? `<span class="hir-chip ${res === 'OK' ? 'ok' : 'no'}">${res}</span>` : ''}</td></tr>`;
     })
     .join('');
-  const F = HARDNESS_FORM;
-  return `<div class="hir">
-  <table>
-    <tr><td colspan="2" style="width:62%"><div class="brand"><img class="logo-img" src="/everest-logo.png" alt="Everest Auto Forge"/></div></td>
-        <td colspan="2" class="fmt">Format No. : ${esc(F.formatNo)}<small>Rev. No. &amp; Dt. : ${esc(F.revision)}</small></td></tr>
-    <tr><td colspan="4" class="addr">Factory Address :${esc(F.address)}</td></tr>
-    <tr><td colspan="4" class="title">${esc(F.title)}</td></tr>
-    <tr><td class="lbl">Component Name :-</td><td class="val">${esc(r.component)}</td><td class="lbl">Inward Qty.</td><td class="val">${r.inwardQty || ''}</td></tr>
-    <tr><td class="lbl">Material :-</td><td class="val">${esc(r.material)}${r.grade ? ' · ' + esc(r.grade) : ''}</td><td class="lbl">Inspected Qty. :-</td><td class="val">${r.inspectedQty}</td></tr>
-    <tr><td class="lbl">Date :</td><td class="val">${esc(ddmmyyyy(r.date))}</td>${canSee('party_names') ? `<td class="lbl">Supplier Name :-</td><td class="val">${esc(r.supplier)}</td>` : '<td class="lbl"></td><td class="val"></td>'}</tr>
-    <tr>${colOk('hardness.cycle_drawing') ? `<td class="lbl">Hardness Cycle No.</td><td class="val">${esc(r.cycleNo)}</td>` : '<td class="lbl"></td><td class="val"></td>'}<td class="lbl">Checked By :-</td><td class="val">${esc(r.checkedBy)}</td></tr>
-    ${colOk('hardness.cycle_drawing') ? `<tr><td class="lbl">Drawing No.</td><td class="val" colspan="3">${esc(r.drawingNo)}</td></tr>` : ''}
+  const kv = (pairs: [string, string][]) => `<div class="hir-kv">${pairs.map(([k, v]) => `<span>${esc(k)}</span><span>${v || '&nbsp;'}</span>`).join('')}</div>`;
+  const cycle = colOk('hardness.cycle_drawing');
+  return `<div class="po-doc">
+  <table class="po-top-table">
+    <tr>
+      <td style="width:62%"><div class="po-header-left"><img src="/everest-logo.png" alt="Everest Auto Forge" class="po-logo" /></div></td>
+      <td>
+        <div class="po-meta-card">
+          <div class="po-meta-title">HARDNESS REPORT</div>
+          <table class="po-meta-table">
+            <tr><td class="po-meta-label">Report No.</td><td class="po-meta-val">${esc(r.id)}</td></tr>
+            <tr><td class="po-meta-label">Date</td><td class="po-meta-val">${esc(ddmmyyyy(r.date))}</td></tr>
+            <tr><td class="po-meta-label">Format No.</td><td class="po-meta-val">${esc(F.formatNo)}</td></tr>
+            <tr><td class="po-meta-label">Rev. No. &amp; Dt.</td><td class="po-meta-val">${esc(F.revision)}</td></tr>
+          </table>
+        </div>
+      </td>
+    </tr>
   </table>
-  <table class="rd">
-    <tr><th style="width:9%">Sr.No.</th><th>Required Hardness</th><th style="width:24%">Hardness</th><th style="width:22%">Result</th></tr>
-    ${rows}
+  <div style="font-size:10px;color:#64748b;margin:-6px 0 14px">${esc(F.address)}</div>
+
+  <table class="po-addresses-table">
+    <tr>
+      <td>
+        <div class="po-addr-box"><div class="po-addr-head">COMPONENT</div><div class="po-addr-body">
+          <div class="po-addr-company">${esc(r.component)}</div>
+          ${kv([['Material', esc(r.material) + (r.grade ? ' · ' + esc(r.grade) : '')], ['Inward Qty.', String(r.inwardQty || '')], ['Inspected Qty.', String(r.inspectedQty)], ...(r.jobNo ? ([['Job Card', esc(r.jobNo)]] as [string, string][]) : [])])}
+        </div></div>
+      </td>
+      <td>
+        <div class="po-addr-box"><div class="po-addr-head">INSPECTION</div><div class="po-addr-body">
+          ${kv([['Required hardness', esc(requiredText(r))], ...(canSee('party_names') ? ([['Supplier', esc(r.supplier)]] as [string, string][]) : []), ...(cycle ? ([['Cycle No.', esc(r.cycleNo)], ['Drawing No.', esc(r.drawingNo)]] as [string, string][]) : []), ['Checked by', esc(r.checkedBy)]])}
+        </div></div>
+      </td>
+    </tr>
   </table>
-  <table class="foot"><tr><td>For, ${esc(F.company)}</td></tr></table>
-  <div class="verdict">Overall result: ${verdict === 'Pass' ? 'PASS — all readings within range' : verdict === 'Fail' ? 'FAIL — reading(s) out of range' : 'INCOMPLETE — readings pending'} · Report ${esc(r.id)}${r.jobNo ? ' · Job ' + esc(r.jobNo) : ''}</div>
-  ${r.remarks ? `<div class="rem">Remarks: ${esc(r.remarks)}</div>` : ''}
+
+  <table class="po-items-table">
+    <thead><tr><th style="width:10%;text-align:center">Sr. No.</th><th style="text-align:center">Required Hardness</th><th style="width:24%;text-align:center">Hardness</th><th style="width:22%;text-align:center">Result</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+
+  <div class="hir-verdict ${verdict === 'Pass' ? 'pass' : verdict === 'Fail' ? 'fail' : 'wait'}">
+    Overall result: ${verdict === 'Pass' ? 'PASS — all readings within the required range' : verdict === 'Fail' ? 'FAIL — reading(s) out of range' : 'INCOMPLETE — readings pending'}
+  </div>
+  ${r.remarks ? `<div class="po-terms-box"><div class="po-terms-title">Remarks</div><div style="font-size:11px;color:#334155">${esc(r.remarks)}</div></div>` : ''}
+
+  <div class="po-sig-sec">
+    <table class="po-sig-table"><tr>
+      <td><div class="po-sig-space"><div class="po-sig-name">${esc(r.checkedBy)}</div></div><div class="po-sig-line">Checked by</div></td>
+      <td><div class="po-sig-space"></div><div class="po-sig-line">For, ${esc(F.company)}</div></td>
+    </tr></table>
+  </div>
+  <div class="po-foot-meta"><span>${esc(r.id)} · ${esc(F.formatNo)}</span><span>${esc(F.company)}</span></div>
 </div>`;
 }
 

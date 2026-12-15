@@ -65,6 +65,22 @@ function open(select: HTMLSelectElement) {
     } else if (child instanceof HTMLOptionElement) addOption(child, false);
   }
 
+  // a long list (parties, products, materials …) gets a search box: type a few letters and only the lines that contain them stay
+  let search: HTMLInputElement | null = null;
+  if (rows.length > 7) {
+    search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'dd-search';
+    search.placeholder = 'Type to search…';
+    search.setAttribute('aria-label', 'Search the list');
+    search.addEventListener('input', () => {
+      const words = search!.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      for (const row of rows) row.hidden = !words.every((w) => (row.textContent ?? '').toLowerCase().includes(w));
+      m.querySelectorAll<HTMLElement>('.dd-group').forEach((g) => (g.hidden = words.length > 0));
+    });
+    m.insertBefore(search, m.firstChild);
+  }
+
   document.body.appendChild(m);
   menu = m;
   const r = select.getBoundingClientRect();
@@ -76,7 +92,8 @@ function open(select: HTMLSelectElement) {
   m.style.left = `${Math.min(r.left, window.innerWidth - m.offsetWidth - 8)}px`;
   m.style.top = up ? `${r.top - Math.min(m.offsetHeight, r.top - 12) - 6}px` : `${r.bottom + 6}px`;
   rows.find((x) => x.classList.contains('on'))?.scrollIntoView({ block: 'nearest' });
-  (rows.find((x) => x.classList.contains('on')) ?? rows.find((x) => !(x as HTMLButtonElement).disabled))?.focus();
+  if (search) search.focus();
+  else (rows.find((x) => x.classList.contains('on')) ?? rows.find((x) => !(x as HTMLButtonElement).disabled))?.focus();
 }
 
 export function enhanceSelects() {
@@ -104,7 +121,7 @@ export function enhanceSelects() {
     'keydown',
     (e) => {
       if (menu) {
-        const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('.dd-item:not(:disabled)'));
+        const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('.dd-item:not(:disabled):not([hidden])'));
         const i = items.indexOf(document.activeElement as HTMLButtonElement);
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -112,7 +129,10 @@ export function enhanceSelects() {
           close(true);
         } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
           e.preventDefault();
-          items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+          items[i < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        } else if (e.key === 'Enter' && (document.activeElement as HTMLElement)?.classList.contains('dd-search')) {
+          e.preventDefault();
+          items[0]?.click(); // Enter in the search box takes the first line that is left
         } else if (e.key === 'Tab') close();
         return;
       }

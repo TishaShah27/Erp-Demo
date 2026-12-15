@@ -1,5 +1,7 @@
 import * as api from '../db/api';
-import { searchable, canSee, Write, Conf, searchableCol } from '../auth/access';
+import { buildPartyInventory } from '../jobwork/PartyInventory';
+import { usePartyUse } from '../jobwork/partyStock';
+import { searchable, canSee, currentUserName, Write, Conf, searchableCol } from '../auth/access';
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Eye, Pencil, Play, Plus, Waypoints, Trash2 } from 'lucide-react';
 import { useStore } from '../store/StoreContext';
@@ -258,6 +260,7 @@ function Row({ r, approval, block, onProcess, onEdit, locked, deleteReason, onDe
           <div className="sub">
             Ø{mat.od} · {r.params.cuttingLength} mm{job.pieceWeightG ? ` · ${Math.round(job.pieceWeightG) / 1000} kg` : ''}
           </div>
+          {Number(r.params.endPieceKg) > 0 && <div className="sub">End piece {Number(r.params.endPieceKg)} KG</div>}
         </td>
       )}
       {r.stage === 'heatTreatment' && <td className="r strong nowrap">{r.params.skipped ? '—' : heatTempText(r.params)}</td>}
@@ -356,6 +359,9 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
   // Cutting on a CUSTOMER's material (job work, migration 99): the KG of their material used — recorded on the Cutting entry and taken off
   // Job Work → Party Inventory; never from our Raw Inventory. Starts at the batch's received weight (or the saved figure when correcting).
   const jwLine = state.jobWork.find((w) => w.jobNo === jobNo);
+  // a job card made from + New Job Card → Party Material took its weight from the party's stock when it was made (migration 114)
+  const partyUse = usePartyUse();
+  const partyTaken = Math.round(partyUse.filter((u) => u.jobNo === jobNo && u.kind === 'cut').reduce((t, u) => t + u.kg, 0) * 1000) / 1000;
   const [partyKg, setPartyKg] = useState<string>(() =>
     rec?.params.weightKg != null ? String(rec.params.weightKg) : jwLine?.materialSource === 'customer' && jwLine.receivedWeight ? String(jwLine.receivedWeight) : '',
   );
@@ -365,6 +371,11 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
   // hand for each stage on its own; saved with the stage record as "Name, Name". Optional, like Checked By.
   const crew = stage === 'cutting' || stage === 'forging' || stage === 'trimming';
   const [manpower, setManpower] = useState<string[]>(() => splitNames(rec?.params.manpower));
+  // Cutting: the end piece of the bar (KG) — taken from the raw stock and recorded as a rejection
+  const [endPiece, setEndPiece] = useState('');
+  // the machine it ran on: picked from the machines registered for this process (Settings → Drop-down Lists → Machines), and how many workers did the work
+  const [machine, setMachine] = useState<string>(rec?.machine ?? '');
+  const [workers, setWorkers] = useState<string>(rec?.params.workers != null ? String(rec.params.workers) : '');
   const [date, setDate] = useState(edit && rec?.completedAt ? rec.completedAt.slice(0, 10) : todayISO());
   // T1–T4: the four temperatures recorded when a batch is heat-treated (each starts at the item's standard, or the saved value)
   const [temps, setTemps] = useState<string[]>(() => ['t1', 't2', 't3', 't4'].map((k) => String(rec?.params[k] ?? rec?.params.temperature ?? (p.htTemperature || ''))));
@@ -388,6 +399,8 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
   // raw stock taken by this cutting: the bars / pieces consumed (typed) and the weight cut (pieces × weight per piece, can be typed over)
   // (a correction never changes what was taken from raw stock)
   const issuing = editableInput && ownStock && !edit;
+  // the end piece entered on the New Job Card (or here before) is already taken from stock: shown, not asked again
+  const endSaved = Number(rec?.params.endPieceKg ?? 0);
   const barsN = Number(bars);
   const autoKg = job.pieceWeightG && inN > 0 ? Math.round(inN * job.pieceWeightG) / 1000 : 0;
   const weight = weightTyped ?? (autoKg ? String(autoKg) : '');
@@ -397,9 +410,12 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
   const errW = !issuing ? null : !(wN > 0) ? 'Enter the weight cut' : wN > raw.kg + takenKg + 0.0005 ? `Only ${fmtKg(raw.kg + takenKg)} available` : null;
   // the customer's material used at Cutting: required, and no more than this batch received
   const partyCut = stage === 'cutting' && editableInput && !ownStock;
-  const partyKgN = Number(partyKg);
+  const partyKgN = partyTaken > 0 ? partyTaken : Number(partyKg);
   const partyRecv = jwLine?.receivedWeight ?? 0;
-  const errPartyKg = !partyCut ? null : partyKg.trim() === '' || !(partyKgN > 0) ? 'Enter the KG of the customer’s material used' : partyRecv > 0 && partyKgN > partyRecv + 0.0005 ? `Only ${fmtKg(partyRecv)} received on this batch` : null;
+  // the party this job work belongs to and what is left of its material in Party Inventory (received − used / dispatched): Cutting is by WEIGHT and takes it off that balance
+  const partyRow = useMemo(() => (partyCut ? buildPartyInventory(state, partyUse).find((r) => r.jobs.includes(jobNo)) : undefined), [state, partyCut, jobNo, partyUse]);
+  const partyLeft = partyRow ? Math.round((partyRow.recvKg - partyRow.usedKg) * 1000) / 1000 : null;
+  const errPartyKg = !partyCut || partyTaken > 0 ? null : partyKg.trim() === '' || !(partyKgN > 0) ? 'Enter the KG of the customer’s material used' : partyRecv > 0 && partyKgN > partyRecv + 0.0005 ? `Only ${fmtKg(partyRecv)} received on this batch` : partyLeft != null && partyKgN > partyLeft + 0.0005 ? `Only ${fmtKg(Math.max(0, partyLeft))} of ${partyRow?.party ?? 'the party'}’s ${partyRow?.material ?? 'material'} is left in Party Inventory` : null;
   const moreBars = Math.max(0, (Number.isFinite(barsN) ? barsN : 0) - takenBars);
   const moreKg = Math.max(0, Math.round(((Number.isFinite(wN) ? wN : 0) - takenKg) * 1000) / 1000);
 
@@ -437,20 +453,24 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
       ...(issuing ? { barsConsumed: barsN, weightKg: wN } : partyCut ? { weightKg: partyKgN } : {}),
       ...(stage === 'forging' ? { ...(skipTrim ? { skipTrimming: 1 } : {}), ...(skipHT ? { skipHeatTreatment: 1 } : {}) } : stage === 'heatTreatment' ? htParams(temps) : {}),
       ...(manpower.length ? { manpower: joinNames(manpower) } : {}),
+      ...(Number(workers) > 0 ? { workers: Number(workers) } : {}),
     };
     const done = await run(
-      (now) =>
-        api.completeStage(
+      async (now) => {
+        await api.completeStage(
           stage,
           jobNo,
           {
             inputQty: editableInput ? inN : undefined,
             loss: rejN,
             operator: joinNames(checkedBy),
+            machine: machine || undefined,
             params: Object.keys(stageParams).length ? stageParams : undefined,
           },
           tsFor(date, now),
-        ),
+        );
+        if (stage === 'cutting' && (issuing || partyCut) && !edit && !(endSaved > 0) && Number(endPiece) > 0) await api.recordCuttingEndPiece(jobNo, Number(endPiece), currentUserName());
+      },
       {
         title: `${STAGE_LABEL[stage]} saved`,
         message: ok > 0 ? `${jobNo}: ${inN} received − ${rejN} rejected = ${ok} OK, sent to ${to}.` : `${jobNo}: entire batch rejected.`,
@@ -536,14 +556,29 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
                 </Field>
               </>
             )}
+            {(issuing || partyCut) && endSaved > 0 && (
+              <Field label="End Piece" hint="Already recorded (taken from the stock and logged as a rejection) — not deducted again">
+                <input className="input num" readOnly value={`${endSaved} KG`} />
+              </Field>
+            )}
+            {(issuing || partyCut) && !(endSaved > 0) && (
+              <Field label="End Piece" hint={partyCut ? 'Optional — taken from this party’s stock and recorded as a rejection' : 'Optional — weight of the leftover end of the bar. Taken from the stock and recorded as a rejection'} error={endPiece !== '' && !(Number(endPiece) > 0) ? 'A weight above 0' : null}>
+                <NumInput value={endPiece} onChange={setEndPiece} suffix="KG" step="any" />
+              </Field>
+            )}
+            {partyCut && (
+              <Field label="Party" hint={partyLeft != null ? `Party Inventory: ${fmtKg(Math.max(0, partyLeft))} of ${partyRow?.material ?? 'material'}${partyRow?.size ? ` Ø${partyRow.size}` : ''} left` : 'Whose material this is'}>
+                <input className="input" readOnly value={canSee('party_names') ? job.customer || '—' : '—'} />
+              </Field>
+            )}
             {partyCut && (
               <Field
                 label="Customer’s Material Used"
                 required
                 error={errPartyKg}
-                hint={`Job Work · ${partyRecv ? `${fmtKg(partyRecv)} received on this batch` : 'weight received not recorded'} — comes off Party Inventory, not our Raw Inventory`}
+                hint={partyTaken > 0 ? 'Taken from the party’s stock when the job card was made' : `Job Work · ${partyRecv ? `${fmtKg(partyRecv)} received on this batch` : 'weight received not recorded'} — comes off Party Inventory, not our Raw Inventory`}
               >
-                <NumInput value={partyKg} onChange={setPartyKg} bad={!!errPartyKg} suffix="KG" step="any" />
+                {partyTaken > 0 ? <input className="input num" readOnly value={`${partyTaken} KG`} /> : <NumInput value={partyKg} onChange={setPartyKg} bad={!!errPartyKg} suffix="KG" step="any" />}
               </Field>
             )}
           </>
@@ -564,8 +599,25 @@ export function StageModal({ stage, jobNo, edit = false, onClose }: { stage: Pro
           <StaffMultiSelect value={checkedBy} onChange={setCheckedBy} staff={masters.staff} placeholder="Type a supervisor’s name…" />
         </Field>
         {crew && (
-          <Field label={stage === 'forging' ? 'Forger' : 'Manpower'} hint="Optional — type to search, pick one or more">
+          <Field label="Manpower" hint="Optional — type to search, pick one or more">
             <StaffMultiSelect value={manpower} onChange={setManpower} staff={masters.staff} placeholder={stage === 'forging' ? 'Type a forger’s name…' : 'Type a worker’s name…'} />
+          </Field>
+        )}
+        {crew && (
+          <Field label="No. of workers" hint="How many workers did this work">
+            <NumInput value={workers} onChange={setWorkers} suffix="workers" />
+          </Field>
+        )}
+        {(stage === 'cutting' || stage === 'forging' || stage === 'trimming') && masters.machines[stage].length > 0 && (
+          <Field label="Machine number" hint={`Machines registered for ${STAGE_LABEL[stage]}`}>
+            <select value={machine} onChange={(e) => setMachine(e.target.value)}>
+              <option value="">— select the machine —</option>
+              {masters.machines[stage].map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
           </Field>
         )}
         {stage === 'heatTreatment' &&

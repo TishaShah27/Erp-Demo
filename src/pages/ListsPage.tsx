@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ListOrdered, Pencil, Plus, RotateCcw, Trash2 } from
 import { Confirm, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { MaterialModal } from '../masters/AddItem';
 import { OPTION_LISTS, defaultsOf } from '../masters/optionLists';
-import { deleteMaterial, deleteStaff, saveMasterName, saveOptionList, saveStaff } from '../masters/service';
+import { deleteMaterial, deleteStaff, saveMachine, saveMasterName, saveOptionList, saveStaff } from '../masters/service';
 import { STAFF_DESIGNATIONS, type MasterRow } from '../masters/types';
 import { MATERIAL_FAMILIES, MATERIAL_MASTER, type MaterialSpec } from '../store/materials';
 import { useStore } from '../store/StoreContext';
@@ -179,6 +179,7 @@ function MasterEditor({ which }: { which: 'machine' | 'operator' | 'inspector' }
   const toggle = async (r: MasterRow) => {
     try {
       if (staff) await saveStaff(r.id, r.name, r.designation ?? 'Operator', !r.active);
+      else if (which === 'machine') await saveMachine(r.id, r.name, r.machineNo ?? '', r.stage ?? 'cutting', !r.active);
       else await saveMasterName(which, r.id, r.name, r.stage ?? null, !r.active);
       await refresh();
     } catch (e) {
@@ -207,11 +208,12 @@ function MasterEditor({ which }: { which: 'machine' | 'operator' | 'inspector' }
       ) : (
         <div className="table-wrap">
           <table className="tbl">
-            <thead><tr><th>Name</th>{which === 'machine' && <th>Process</th>}{staff && <th>Designation</th>}<th>Status</th><th className="act">Actions</th></tr></thead>
+            <thead><tr><th>Name</th>{which === 'machine' && <th>Machine No.</th>}{which === 'machine' && <th>Process</th>}{staff && <th>Designation</th>}<th>Status</th><th className="act">Actions</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} style={r.active ? undefined : { opacity: 0.6 }}>
                   <td className="strong">{r.name}</td>
+                  {which === 'machine' && <td className="mono">{r.machineNo || <span className="muted">—</span>}</td>}
                   {which === 'machine' && <td>{STAGES.find(([k]) => k === r.stage)?.[1] ?? r.stage}</td>}
                   {staff && <td>{r.designation ?? 'Operator'}</td>}
                   <td><button role="switch" aria-checked={r.active} aria-label={`${r.name} in use`} className={`tg ${r.active ? 'on' : ''}`} onClick={() => void toggle(r)} /></td>
@@ -233,18 +235,23 @@ function MasterEditor({ which }: { which: 'machine' | 'operator' | 'inspector' }
 
 function MasterModal({ which, row, onClose }: { which: 'machine' | 'operator' | 'inspector'; row?: MasterRow; onClose: () => void }) {
   const { refresh, toast } = useStore();
-  const [name, setName] = useState(row?.name ?? '');
+  // a machine has its own Machine No. (migration 113); one saved earlier as "Name - Number" is split here so it can be corrected
+  const split = row && !row.machineNo ? row.name.match(/^(.*?)\s+-\s+(\S+)$/) : null;
+  const [name, setName] = useState(which === 'machine' && split ? split[1] : row?.name ?? '');
+  const [machineNo, setMachineNo] = useState(which === 'machine' ? row?.machineNo ?? (split ? split[2] : '') : '');
   const [stage, setStage] = useState(row?.stage ?? 'cutting');
   const [designation, setDesignation] = useState(row?.designation ?? 'Operator');
   const [busy, setBusy] = useState(false);
   const staff = which === 'operator';
+  const full = which === 'machine' && machineNo.trim() ? `${name.trim()} - ${machineNo.trim()}` : name.trim(); // as shown in the forms
   const submit = async () => {
     setBusy(true);
     try {
       if (staff) await saveStaff(row?.id ?? null, name.trim(), designation, row?.active ?? true);
-      else await saveMasterName(which, row?.id ?? null, name.trim(), which === 'machine' ? stage : null, row?.active ?? true);
+      else if (which === 'machine') await saveMachine(row?.id ?? null, name.trim(), machineNo.trim(), stage, row?.active ?? true);
+      else await saveMasterName(which, row?.id ?? null, name.trim(), null, row?.active ?? true);
       await refresh();
-      toast({ kind: 'success', title: row ? 'Saved' : 'Added', message: name.trim() });
+      toast({ kind: 'success', title: row ? 'Saved' : 'Added', message: full });
       onClose();
     } catch (e) {
       toast({ kind: 'error', title: 'Could not save', message: errText(e) });
@@ -271,6 +278,11 @@ function MasterModal({ which, row, onClose }: { which: 'machine' | 'operator' | 
             <select value={designation} onChange={(e) => setDesignation(e.target.value)}>
               {STAFF_DESIGNATIONS.map((d) => <option key={d}>{d}</option>)}
             </select>
+          </Field>
+        )}
+        {which === 'machine' && (
+          <Field label="Machine number" hint="Offered in the forms as “Name - Number”, e.g. Bench - 15">
+            <input className="input" value={machineNo} onChange={(e) => setMachineNo(e.target.value)} placeholder="e.g. 15" />
           </Field>
         )}
         {which === 'machine' && (

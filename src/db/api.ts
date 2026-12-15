@@ -101,6 +101,28 @@ export const setCuttingBars = (jobNo: string, bars: number) => call<void>('set_c
 export const editStage = (stage: ProcessStage, jobNo: string, i: { loss: number; inputQty?: number; operator: string; params: Record<string, string | number | null> }, ts?: string) =>
   call<void>('edit_stage', { p_stage: stage, p_job_no: jobNo, p_loss: i.loss, p_input_qty: i.inputQty ?? null, p_operator: i.operator, p_params: i.params, p_ts: ts ?? null });
 
+/** The end piece (leftover end of a bar) weighed at Cutting: its KG leaves the raw stock and is recorded as a rejection (supabase/migrations/111). */
+export const recordCuttingEndPiece = (jobNo: string, kg: number, user: string) => call<void>('record_cutting_end_piece', { p_job_no: jobNo, p_kg: kg, p_user: user });
+
+/** New Job Card on a PARTY's material (migration 114): Total Weight and End Piece come off that party's stock, by weight */
+export const createJobPartyStock = (i: { productId: string; plannedQty: number; party: string; material: string; sizeMm?: number; weightKg: number; endPieceKg?: number; processes: Record<string, boolean>; cuttingLength?: number; dueDate?: string; dieNo?: string; machineNo?: string }, user: string, ts?: string) =>
+  call<string>('create_job_party_stock', {
+    p_product_id: i.productId,
+    p_planned_qty: i.plannedQty,
+    p_party: i.party,
+    p_material: i.material,
+    p_size_mm: i.sizeMm ?? null,
+    p_weight: i.weightKg,
+    p_end_piece: i.endPieceKg ?? 0,
+    p_processes: i.processes,
+    p_cutting_length: i.cuttingLength ?? null,
+    p_due_date: i.dueDate || null,
+    p_die_no: emptyToNull(i.dieNo),
+    p_machine_no: emptyToNull(i.machineNo),
+    p_user: user,
+    p_ts: ts,
+  });
+
 export const startStage = (stage: ProcessStage, jobNo: string, i: StartInput, ts?: string) =>
   call<void>('start_stage', { p_stage: stage, p_job_no: jobNo, p_input_qty: i.inputQty, p_machine: i.machine, p_operator: i.operator, p_params: i.params, p_ts: ts });
 
@@ -161,6 +183,9 @@ const bagPayload = (b: DispatchBagInput) => ({
 /** Save a dispatch as a draft (migration 92): new (no number) or an existing draft, whose bags are replaced by these. Nothing leaves yet. */
 export const saveDispatchDraft = (dispatchNo: string | null, i: { fgId: string; vehicleNo: string; date: string; bags: DispatchBagInput[] }, ts?: string) =>
   call<string>('save_dispatch_draft', { p_dispatch_no: dispatchNo, p_fg_id: i.fgId, p_vehicle_no: i.vehicleNo, p_date: i.date, p_bags: i.bags.map(bagPayload), p_ts: ts });
+/** Saves the empty crates and the scrap of a dispatch; the dispatch weight becomes gross − crates (supabase/migrations/112). */
+export const saveDispatchExtras = (dispatchNo: string, crates: { qty: number; weight: number }[], scrap: { type: string; bag?: number; weight: number }[]) =>
+  call<void>('save_dispatch_extras', { p_dispatch_no: dispatchNo, p_crates: crates, p_scrap: scrap });
 export const markDispatched = (dispatchNo: string, vehicleNo: string, ts?: string) =>
   call<void>('mark_dispatched', { p_dispatch_no: dispatchNo, p_vehicle_no: vehicleNo, p_ts: ts });
 

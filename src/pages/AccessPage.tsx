@@ -112,7 +112,7 @@ export function AccessPage() {
   const visibleFields = builtIn.filter((g) => cur.fields[g.key]).length;
   const addedKeys = new Set(added.map((g) => g.catalogKey));
   const catalogPages = [...new Set(matrix.catalog.map((c) => c.pageLabel))];
-  const SECTION_ORDER = ['Main Menu', 'Sales & Orders', 'Purchase & Procurement', 'Workflow', 'Die Management', 'Reports & Masters'];
+  const SECTION_ORDER = ['Main Menu', 'Sales & Orders', 'Purchase & Procurement', 'Workflow', 'Die Management', 'Reports & Masters', 'SAP'];
   const sections = [...new Set(matrix.resources.map((r) => r.section))].sort((a, b) => {
     const ia = SECTION_ORDER.indexOf(a);
     const ib = SECTION_ORDER.indexOf(b);

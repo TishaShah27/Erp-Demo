@@ -7,11 +7,11 @@ import { currentUserName } from '../auth/access';
 import { printHtml } from '../components/printHtml';
 import { ROUTE_CARD_CSS } from '../components/routeCard';
 import { useStore } from '../store/StoreContext';
-import { dmy, esc } from '../sales/print';
+import { dmy, esc, PO_UFLOW_CSS } from '../sales/print';
 import { downloadFormSheet, type SheetBlock, type SheetSpec, type SheetValue } from './xlsxSheet';
 
 // ---------------------------------------------------------------- PDF from the same description
-const SPEC_CSS = `
+export const SPEC_CSS = `
 .sp{font-size:11px}
 .sp table{width:100%;border-collapse:collapse;table-layout:fixed}
 .sp .sp-info td{padding:4px 8px;text-align:left;vertical-align:top;font-size:11.5px;overflow-wrap:anywhere;word-break:break-word}
@@ -78,7 +78,58 @@ export function specHtml(spec: SheetSpec) {
 </div>`;
 }
 
-export const printSpec = (spec: SheetSpec) => printHtml(spec.title, specHtml(spec), ROUTE_CARD_CSS + SPEC_CSS);
+/** the same description drawn like the Purchase Order: logo + dark title card, one boxed block of details, a ruled table, notes, the signatures */
+export const PO_SPEC_CSS = `${PO_UFLOW_CSS}
+.pos-kv{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 18px}
+.pos-kv .k{display:block;font-size:9px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+.pos-kv .v{display:block;font-size:11.5px;font-weight:700;color:#0f172a;min-height:1.3em;overflow-wrap:anywhere}
+.pos-tbl.dense th,.pos-tbl.dense td{font-size:9px!important;padding:5px 4px!important}
+.pos-note{margin-top:10px}
+`;
+
+export function poSpecHtml(spec: SheetSpec) {
+  const pairs = (spec.info ?? []).flat().filter(Boolean).map((p) => {
+    const at = p.indexOf(' :- ');
+    return at < 0 ? ['', p] : [p.slice(0, at), p.slice(at + 4).trim()];
+  });
+  const table = (b: SheetBlock) => {
+    const spans = b.spans ?? Array(b.headers.length).fill(1);
+    const widths = spec.widths;
+    const total = widths.reduce((t, w) => t + w, 0);
+    let at = 0;
+    const cols = spans.map((sp) => {
+      const w = widths.slice(at, at + sp).reduce((t, x) => t + x, 0);
+      at += sp;
+      return `<col style="width:${((w / total) * 100).toFixed(2)}%"/>`;
+    });
+    const al = (i: number, v: SheetValue) => b.align?.[i] ?? (typeof v === 'number' ? 'right' : 'left');
+    return `${b.heading ? `<div class="po-addr-head" style="margin-top:12px">${esc(b.heading)}</div>` : ''}<table class="po-items-table pos-tbl ${b.headers.length > 7 ? 'dense' : ''}"><colgroup>${cols.join('')}</colgroup>
+    <thead><tr>${b.headers.map((h) => `<th style="text-align:center">${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${b.rows.map((r) => `<tr>${b.headers.map((_, i) => `<td style="text-align:${al(i, r.cells[i])};${r.bold ? 'font-weight:800;' : ''}white-space:pre-line">${esc(money(r.cells[i]))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  };
+  return `<div class="po-doc">
+  <table class="po-top-table"><tr>
+    <td style="width:62%"><div class="po-header-left"><img src="/everest-logo.png" alt="Everest Auto Forge" class="po-logo" /></div></td>
+    <td><div class="po-meta-card"><div class="po-meta-title">${esc(spec.title.toUpperCase())}</div>
+      <table class="po-meta-table">
+        <tr><td class="po-meta-label">Form No.</td><td class="po-meta-val">${esc(spec.form.formNo)}</td></tr>
+        <tr><td class="po-meta-label">Rev. No. &amp; Dt.</td><td class="po-meta-val">${esc(spec.form.revision)}</td></tr>
+        <tr><td class="po-meta-label">Printed</td><td class="po-meta-val">${dmy(new Date().toISOString())}</td></tr>
+      </table></div></td>
+  </tr></table>
+  ${pairs.length ? `<div class="po-addr-box" style="margin:6px 0 14px"><div class="po-addr-head">DETAILS</div><div class="po-addr-body"><div class="pos-kv">${pairs.map(([k, v]) => `<div>${k ? `<span class="k">${esc(k)}</span>` : ''}<span class="v">${v ? esc(v) : '&nbsp;'}</span></div>`).join('')}</div></div></div>` : ''}
+  ${spec.blocks.map(table).join('')}
+  ${(spec.notes ?? []).map((n) => `<div class="po-terms-box pos-note"><div style="font-size:11px;color:#334155;white-space:pre-wrap">${esc(n)}</div></div>`).join('')}
+  <div class="po-sig-sec"><table class="po-sig-table"><tr>
+    <td><div class="po-sig-space"><div class="po-sig-name">${esc(spec.checkedBy)}</div></div><div class="po-sig-line">Checked by</div></td>
+    <td><div class="po-sig-space"><div class="po-sig-name">${esc(spec.reviewedBy ?? '')}</div></div><div class="po-sig-line">Reviewed by</div></td>
+  </tr></table></div>
+  <div class="po-foot-meta"><span>${esc(spec.title)} · ${esc(spec.form.formNo)}</span><span>Everest Auto Forge Pvt. Ltd.</span></div>
+</div>`;
+}
+
+export const printSpec = (spec: SheetSpec) =>
+  spec.layout === 'po' ? printHtml(spec.title, poSpecHtml(spec), PO_SPEC_CSS) : printHtml(spec.title, specHtml(spec), ROUTE_CARD_CSS + SPEC_CSS);
 
 // ---------------------------------------------------------------- the buttons
 type Build = (user: string) => SheetSpec | Promise<SheetSpec>;
@@ -131,6 +182,8 @@ export interface ListDoc {
   notes?: string[];
   /** a bold last row with the sums of these keys */
   totals?: string[];
+  /** 'po' = print the PDF in the Purchase Order layout */
+  layout?: 'po';
 }
 
 const val = (v: unknown, kind?: string): SheetValue => {
@@ -157,6 +210,7 @@ export function listSpec(d: ListDoc, user: string): SheetSpec {
     widths: [7, ...d.cols.map((c) => c.width ?? Math.max(12, Math.min(34, c.label.length + 4)))],
     blocks: [{ headers: ['Sr. No.', ...d.cols.map((c) => c.label)], align: ['center', ...d.cols.map((c) => (c.kind === 'num' || c.kind === 'money' ? ('right' as const) : ('left' as const)))], rows }],
     notes: d.notes,
+    layout: d.layout,
     checkedBy: user,
   };
 }

@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Cog, Cpu, Pencil, Play, Plus, Square, Trash2, Wrench } from 'lucide-react';
-import { Write, currentUserName } from '../auth/access';
+import { Conf, Write, currentUserName } from '../auth/access';
+import { dueLabel, daysLeft, totalQty, useJobWorkOut } from '../jobworkout/service';
 import { Confirm, Empty, Field, FilterMenu, Modal, NumInput, PageHeader, Search, Tabs } from '../components/ui';
-import { fmtDateTime, fmtNum, matches } from '../components/format';
+import { fmtDate, fmtDateTime, fmtNum, matches } from '../components/format';
 import { usePaged } from '../components/Pager';
 import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
@@ -23,7 +24,11 @@ const RUN_CHIP: Record<RunStatus, string> = { Running: 'chip chip-run', Done: 'c
 export function MachinePage({ kind }: { kind: MachineKind }) {
   const { toast } = useStore();
   const m = useMachining(kind);
-  const [tab, setTab] = useState<'machines' | 'runs'>('machines');
+  const [tab, setTab] = useState<'machines' | 'runs' | 'outside'>('machines');
+  // work given out for this kind of machining (Job Work Out with "CNC Machining" / "VMC" as the work): it shows here too, with the vendor, the nags and the due date
+  const jwo = useJobWorkOut();
+  const outside = jwo.items.filter((j) => new RegExp(kind, 'i').test(j.process) && j.status !== 'Cancelled').sort((a, b) => (a.status === 'Sent' ? 0 : 1) - (b.status === 'Sent' ? 0 : 1) || (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
+  const outsideOpen = outside.filter((j) => j.status === 'Sent').length;
   const [q, setQ] = useState('');
   const [machF, setMachF] = useState('all');
   const [statF, setStatF] = useState('all');
@@ -84,6 +89,7 @@ export function MachinePage({ kind }: { kind: MachineKind }) {
                 doc={() => ({
                   filename: `${LABEL[kind]}-Run-Log`,
                   title: `${LABEL[kind]} Run Log`,
+                  layout: 'po',
                   form: FORM_FORMATS.report,
                   rows: runRows.map((r) => ({ machine: r.machineName, part: r.part, job: r.jobNo, program: r.programNo, operator: r.operator, planned: r.qtyPlanned, done: r.qtyDone, started: r.startedAt.slice(0, 16).replace('T', ' '), took: runTime(r), cycle: r.cycleSec, status: r.status })),
                   cols: [{ label: 'Machine', key: 'machine', width: 18 }, { label: 'Part', key: 'part', width: 26 }, { label: 'Job No.', key: 'job' }, { label: 'Program', key: 'program' }, { label: 'Operator', key: 'operator', width: 18 }, { label: 'Planned', key: 'planned', kind: 'num' }, { label: 'Made', key: 'done', kind: 'num' }, { label: 'Started', key: 'started', width: 18 }, { label: 'Time', key: 'took' }, { label: 'Sec / piece', key: 'cycle', kind: 'num' }, { label: 'Status', key: 'status' }],
@@ -112,7 +118,7 @@ export function MachinePage({ kind }: { kind: MachineKind }) {
         ) : (
           <>
             <div className="card-head" style={{ flexWrap: 'wrap', gap: 12 }}>
-              <Tabs value={tab} onChange={setTab} items={[{ value: 'machines', label: 'Machines', count: m.machines.length }, { value: 'runs', label: 'Run log', count: m.runs.length }]} />
+              <Tabs value={tab} onChange={setTab} items={[{ value: 'machines', label: 'Machines', count: m.machines.length }, { value: 'runs', label: 'Run log', count: m.runs.length }, { value: 'outside', label: 'At vendors', count: outsideOpen || undefined, tone: outsideOpen ? 'amber' as const : undefined }]} />
               {tab === 'runs' && (
                 <div className="toolbar" style={{ padding: 0, marginLeft: 'auto' }}>
                   <Search value={q} onChange={setQ} placeholder="Search machine, part, job, program, operator…" />
@@ -184,6 +190,36 @@ export function MachinePage({ kind }: { kind: MachineKind }) {
                 {pm.pager}
               </div>
             )}
+
+            {tab === 'outside' &&
+              (outside.length === 0 ? (
+                <Empty icon={Icon} title={`Nothing is out for ${LABEL[kind]} machining`} text={`Work given out in Job Work Out with “${LABEL[kind]}” as the work to be done appears here — with the vendor, the qty and the due date.`} />
+              ) : (
+                <div className="table-wrap">
+                  <table className="tbl compact">
+                    <thead>
+                      <tr><th>Challan</th><Conf g="party_names"><th>Vendor</th></Conf><th>Items</th><th className="r">Qty (nags)</th><th>Given</th><th>Due</th><th>Status</th></tr>
+                    </thead>
+                    <tbody>
+                      {outside.map((j) => {
+                        const t = totalQty(j.items);
+                        const left = j.status === 'Sent' ? daysLeft(j) : null;
+                        return (
+                          <tr key={j.id}>
+                            <td className="mono strong nowrap">{j.challanNo || j.outNo}</td>
+                            <Conf g="party_names"><td className="strong">{j.vendor || '—'}</td></Conf>
+                            <td>{j.items.map((x) => x.item).join(', ')}</td>
+                            <td className="r num nowrap">{t ? `${fmtNum(t.qty)} ${t.uom}` : `${j.items.length} items`}</td>
+                            <td className="nowrap">{fmtDate(j.outDate)}</td>
+                            <td className="nowrap">{j.dueDate ? fmtDate(j.dueDate) : '—'}{left !== null && <div><span className={left < 0 ? 'chip chip-hot' : left <= j.remindDays ? 'chip chip-wait' : 'chip'}>{dueLabel(left)}</span></div>}</td>
+                            <td><span className={j.status === 'Sent' ? 'chip chip-run' : 'chip chip-up'}>{j.status === 'Sent' ? 'With the vendor' : 'Received back'}</span></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
 
             {tab === 'runs' &&
               (runRows.length === 0 ? (

@@ -43,6 +43,8 @@ export interface OutItem {
   qty: number;
   uom: string;
   receivedQty?: number;
+  /** migration 109: how many of the items that came back were rejected */
+  rejectedQty?: number;
   /** migration 103: which bag / carton (OutPack.packNo) the item is in — empty when it is loose — and its weight in KG */
   packNo?: number;
   weightKg?: number;
@@ -62,7 +64,7 @@ export interface ReceiveInput {
   partyReturnChallan: string;
   cratesReturned: number;
   boxesReturned: number;
-  items: { line: number; receivedQty?: number }[];
+  items: { line: number; receivedQty?: number; rejectedQty?: number }[];
 }
 
 const notSetUp = (m: string) => /v_job_work_out|save_job_work_out|set_job_work_out_status|delete_job_work_out|job_work_out_reminders|schema cache|does not exist/i.test(m);
@@ -106,7 +108,7 @@ export async function fetchJobWorkOut(): Promise<JobWorkOut[]> {
     // before migration 102 there is no items list: the entry's own item is its only line
     items:
       Array.isArray(r.items) && r.items.length
-        ? (r.items as Record<string, unknown>[]).map((x) => ({ line: n0(x.line), item: String(x.item ?? ''), qty: n0(x.qty), uom: String(x.uom ?? 'PCS'), receivedQty: x.received_qty == null ? undefined : Number(x.received_qty), packNo: x.pack_no == null ? undefined : Number(x.pack_no), weightKg: x.weight_kg == null ? undefined : Number(x.weight_kg) }))
+        ? (r.items as Record<string, unknown>[]).map((x) => ({ line: n0(x.line), item: String(x.item ?? ''), qty: n0(x.qty), uom: String(x.uom ?? 'PCS'), receivedQty: x.received_qty == null ? undefined : Number(x.received_qty), rejectedQty: x.rejected_qty == null ? undefined : Number(x.rejected_qty), packNo: x.pack_no == null ? undefined : Number(x.pack_no), weightKg: x.weight_kg == null ? undefined : Number(x.weight_kg) }))
         : [{ line: 1, item: (r.item as string) ?? '', qty: Number(r.qty), uom: (r.uom as string) ?? 'PCS', receivedQty: r.received_qty == null ? undefined : Number(r.received_qty) }],
     cratesSent: n0(r.crates_sent),
     boxesSent: n0(r.boxes_sent),
@@ -150,7 +152,7 @@ export async function receiveJobWorkOut(id: number, i: ReceiveInput) {
           party_return_challan: i.partyReturnChallan,
           crates_returned: i.cratesReturned,
           boxes_returned: i.boxesReturned,
-          items: i.items.map((x) => ({ line: x.line, received_qty: x.receivedQty ?? null })),
+          items: i.items.map((x) => ({ line: x.line, received_qty: x.receivedQty ?? null, rejected_qty: x.rejectedQty ?? null })),
         },
       })
     ).error,

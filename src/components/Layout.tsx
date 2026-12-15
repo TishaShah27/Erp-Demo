@@ -51,6 +51,7 @@ import {
   ClipboardCheck,
   PieChart,
   Keyboard,
+  GraduationCap,
 } from 'lucide-react';
 import { OPEN_HELP, ROUTE_KEY, TOGGLE_SIDEBAR, TOGGLE_THEME } from '../shortcuts/keys';
 import { useStore } from '../store/StoreContext';
@@ -122,8 +123,7 @@ const workflowItems = (): NavItem[] => {
     by('cutting'),
     by('forging'),
     by('trimming'),
-    by('instruction'),
-    { route: 'heat-treatment-group', label: 'Heat Treatment', icon: Flame, children: [{ ...by('heat-treatment'), label: 'Process' }, by('production-planning'), by('furnaces')] },
+    { route: 'heat-treatment-group', label: 'Heat Treatment', icon: Flame, children: [{ ...by('production-planning'), label: 'Planning' }, { ...by('furnaces'), label: 'Furnace Management' }, { route: 'heat-treatment-reports', label: 'Reports', icon: FileBarChart }] },
     { route: 'machinery', label: 'Machinery', icon: Wrench, children: MACHINERY_ITEMS },
     by('finished-goods'),
     by('dispatch'),
@@ -138,6 +138,8 @@ export const SECTIONS: { id: string; title: string; icon: Icon; items: NavItem[]
   { id: 'flow', title: 'Workflow', icon: Workflow, items: workflowItems() },
   { id: 'dies', title: 'Die Management', icon: Cog, items: DIE_NAV },
   { id: 'reports', title: 'Reports & Masters', icon: BarChart3, items: REPORT_NAV },
+  // training and SOPs: its own heading, just above Settings (the Instruction page is no longer in the menu)
+  { id: 'sap', title: 'SAP', icon: GraduationCap, items: [{ route: 'sap', label: 'Training & SOP', icon: GraduationCap }] },
 ];
 
 export const SETTINGS_SECTION = { id: 'settings', title: 'Settings', icon: Settings, items: [{ route: 'settings', label: 'Access Control', icon: KeyRound }, { route: 'users', label: 'Users', icon: Users }, { route: 'lists', label: 'Drop-down Lists', icon: ListOrdered }, { route: 'units', label: 'Units', icon: Ruler }] as NavItem[] };

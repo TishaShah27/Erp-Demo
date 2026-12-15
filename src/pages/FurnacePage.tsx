@@ -3,7 +3,7 @@ import { Clock, Flame, Pencil, Plus, Power, Timer, Trash2 } from 'lucide-react';
 import { Write } from '../auth/access';
 import { Empty, Field, JobLink, Modal, PageHeader } from '../components/ui';
 import { fmtNum } from '../components/format';
-import { AssignModal, TimerModal, type WaitingBatch } from '../furnaces/AssignModal';
+import { AssignModal, type WaitingBatch } from '../furnaces/AssignModal';
 import { deleteFurnace, fmtLeft, fmtTime, releaseFurnaceLoad, saveFurnace, useFurnaces, type Furnace, type FurnaceLoad } from '../furnaces/service';
 import { usePlan } from '../planning/usePlan';
 import { clampPriority, jobPriority, priorityChip, priorityName } from '../planning/priority';
@@ -217,7 +217,7 @@ export function FurnacePage() {
                         {run ? (
                           <>
                             <button className="btn btn-subtle" disabled={busy} onClick={() => setTimerFor({ load: run, furnace: f })}>
-                              <Timer size={14} /> Edit timer
+                              <Timer size={14} /> Correct times
                             </button>
                             <button className="btn btn-subtle" disabled={busy} onClick={() => void act(() => releaseFurnaceLoad(run.id), 'Furnace released')}>
                               Release
@@ -280,7 +280,7 @@ export function FurnacePage() {
       )}
 
       {loading && <AssignModal jobNo={loading.jobNo} furnaceId={loading.furnaceId} batches={waiting} fu={fu} onClose={() => setLoading(null)} onDone={async () => { setLoading(null); await fu.refresh(); }} />}
-      {timerFor && <TimerModal load={timerFor.load} furnaceName={timerFor.furnace.name} onClose={() => setTimerFor(null)} onDone={async () => { setTimerFor(null); await fu.refresh(); }} />}
+      {timerFor && <AssignModal edit={timerFor.load} fu={fu} onClose={() => setTimerFor(null)} onDone={async () => { setTimerFor(null); await fu.refresh(); }} />}
       {renaming && (
         <Modal
           dialog

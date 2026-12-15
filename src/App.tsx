@@ -26,6 +26,8 @@ import { JobWorkPage } from './pages/JobWorkPage';
 import { JobWorkOutPage } from './pages/JobWorkOutPage';
 import { PlanningPage } from './pages/PlanningPage';
 import { FurnacePage } from './pages/FurnacePage';
+import { SapPage } from './pages/SapPage';
+import { HeatTreatmentReportsPage } from './pages/HeatTreatmentReportsPage';
 import { InstructionPage } from './pages/InstructionPage';
 import { CncPage } from './pages/CncPage';
 import { VmcPage } from './pages/VmcPage';
@@ -125,6 +127,8 @@ function Page({ route, query, navigate }: { route: string; query: URLSearchParam
   if (route === 'job-work-out') return <JobWorkOutPage />;
   if (route === 'production-planning') return <PlanningPage />;
   if (route === 'furnaces') return <FurnacePage />;
+  if (route === 'sap') return <SapPage />;
+  if (route === 'heat-treatment-reports') return <HeatTreatmentReportsPage />;
   if (route === 'instruction') return <InstructionPage />;
   if (route === 'cnc') return <CncPage />;
   if (route === 'vmc') return <VmcPage />;

@@ -294,7 +294,7 @@ export function jobWorkOutSpec(j: JobWorkOut, user: string, mode: 'detailed' | '
     title: mode === 'summary' ? 'Job Work Out Delivery Challan — Summary' : 'Job Work Out Delivery Challan',
     info: [
       [`Delivery Challan No :- ${no}`, `Date :- ${d(j.outDate)}`, `Entry No :- ${j.outNo}`],
-      [`Given To :- ${party(j.vendor)}`, `Contact :- ${[j.contact, j.phone].filter(Boolean).join(' · ')}`, `Work to be done :- ${j.process}`],
+      [`Given To :- ${party(j.vendor)}`, `Contact :- ${j.contact}`, `Work to be done :- ${j.process}`],
       [`Due Date :- ${d(j.dueDate)}`, `Status :- ${status}`, `Received On :- ${d(j.receivedOn)}`],
       ...(j.partyReturnChallan || j.jobNo ? [[`Party's Return Challan :- ${j.partyReturnChallan}`, ...(j.jobNo ? [`Job Card :- ${j.jobNo}`] : [])]] : []),
     ],
@@ -423,6 +423,7 @@ export function qcRecordSpec(s: ERPState, q: QCRecord, user: string): SheetSpec 
     sheet: q.jobNo,
     form: FORM_FORMATS.qcRecord,
     title: 'QC Inspection Record',
+    layout: 'po',
     info: [
       [`Job Card :- ${q.jobNo}`, `Item :- ${p.name}`, `Customer :- ${party(job.customer)}`],
       [`Received :- ${d(q.receivedAt)}`, `Inspected :- ${d(q.inspectedAt)}`, `Inspector :- ${q.inspector || ''}`],

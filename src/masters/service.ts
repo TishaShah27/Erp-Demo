@@ -39,6 +39,11 @@ export async function deleteMaterial(name: string) {
   fail((await supabase.rpc('delete_material', { p_material: name })).error);
 }
 
+/** A machine with its own Machine No. (migration 113). */
+export async function saveMachine(id: number | null, name: string, machineNo: string, stage: string, active: boolean) {
+  fail((await supabase.rpc('save_machine', { p_id: id, p_name: name, p_machine_no: machineNo, p_stage: stage, p_active: active })).error);
+}
+
 export async function saveMasterName(kind: 'machine' | 'operator' | 'inspector', id: number | null, name: string, stage: string | null, active: boolean) {
   fail((await supabase.rpc('save_master_name', { p_kind: kind, p_id: id, p_name: name, p_stage: stage, p_active: active })).error);
 }

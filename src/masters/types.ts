@@ -19,6 +19,8 @@ export interface MasterRow {
   id: number;
   name: string;
   stage?: string;
+  /** machines only (migration 113): the machine number, shown beside the name */
+  machineNo?: string;
   /** plant staff only (the operators list, migration 85): Supervisor, Forger, Operator or Helper */
   designation?: string;
   active: boolean;

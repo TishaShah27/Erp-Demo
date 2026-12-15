@@ -184,17 +184,18 @@ export function QCPage() {
                         <Badge status={r.status} />
                       </td>
                       <td className="r nowrap">
+                        <div className="icon-actions">
                         {r.status !== 'QC Pending' && <DocButtons compact build={(u) => docs.qcRecordSpec(state, r, u)} />}
                         {r.rejected > 0 && (
                           <Write res="qc">
-                            <button className="icon-btn" style={{ display: 'inline-grid', verticalAlign: 'middle' }} title="Send rejected pieces for rework" onClick={(e) => { e.stopPropagation(); setRework(r); }}>
+                            <button className="icon-btn" title="Send rejected pieces for rework" onClick={(e) => { e.stopPropagation(); setRework(r); }}>
                               <Wrench size={16} />
                             </button>
                           </Write>
                         )}
                         <button
                           className="icon-btn"
-                          style={{ display: 'inline-grid', verticalAlign: 'middle' }}
+                         
                           title="View traceability"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -207,7 +208,7 @@ export function QCPage() {
                           <Write res="qc">
                             <button
                               className="icon-btn danger"
-                              style={{ display: 'inline-grid', verticalAlign: 'middle' }}
+                             
                               title={stageDeleteReason(state, 'qc', r.jobNo) ?? 'Delete this QC entry (the job card goes back to the stage before)'}
                               aria-label={`Delete QC entry of ${r.jobNo}`}
                               disabled={!!stageDeleteReason(state, 'qc', r.jobNo)}
@@ -220,6 +221,7 @@ export function QCPage() {
                             </button>
                           </Write>
                         )}
+                        </div>
                       </td>
                     </tr>
                   );

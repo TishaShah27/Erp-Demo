@@ -1,6 +1,6 @@
 import * as api from '../db/api';
 import { Conf, Write, canSee, searchable, useAccess, searchableCol, colOk } from '../auth/access';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ClipboardList, Eye, FileSpreadsheet, FileText, Handshake, PackageOpen, Plus, Printer, Truck, X, Trash2 } from 'lucide-react';
 import { printJobWorkReturn } from '../jobwork/print';
 import { useStore } from '../store/StoreContext';
@@ -14,12 +14,13 @@ import { Badge, Empty, Field, JobLink, Modal, PageHeader, rowTone, Search, Summa
 import { tsFor } from '../components/NewJobModal';
 import { printRouteCard } from '../components/routeCard';
 import { fmtDate, fmtDateTime, fmtKg, fmtNum, matches, todayISO } from '../components/format';
-import { exportPackingListXlsx, printPackingList } from '../dispatch/packingList';
+import { exportPackingListXlsx, packSummary, printPackingList } from '../dispatch/packingList';
 import { currentUserName } from '../auth/access';
 import { DocButtons } from '../export/docOutput';
 import * as docs from '../export/documents';
 import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
+import { DEFAULT_SCRAP_TYPES, EXTRAS_CHANGED, useDispatchExtras } from '../dispatch/extras';
 import { usePaged } from '../components/Pager';
 
 type Filter = 'all' | 'Ready for Dispatch' | 'Dispatched' | 'today';
@@ -286,45 +287,76 @@ export function NewDispatchModal({ fgId: initial, draftNo, onClose }: { fgId: st
   const rows = bags.map((b) => {
     const q = Number(b.qty);
     const grossN = Number(b.gross);
-    const tareN = b.tare.trim() === '' ? 0 : Number(b.tare);
     const weighed = grossN > 0;
     const autoKg = q > 0 ? round3(q * unitKg) : 0;
-    // NET material weight = gross − empty crate / bag; without a scale reading it is estimated from the pieces
-    const net = weighed ? round3(grossN - tareN) : autoKg;
-    const gross = weighed ? round3(grossN) : autoKg > 0 && tareN > 0 ? round3(autoKg + tareN) : autoKg;
+    const gross = weighed ? round3(grossN) : autoKg; // the scale weight of the bag; without one it is estimated from the pieces
     const empty = b.qty.trim() === '' && b.gross.trim() === '';
-    // a bag weighed but not counted yet: the pieces it should hold, as a hint
-    const qtyHint = !(q > 0) && weighed && net > 0 && unitKg > 0 ? Math.round(net / unitKg) : 0;
-    const tareBad = !Number.isFinite(tareN) || tareN < 0 || (weighed && net <= 0);
-    const cratesBad = b.crates.trim() !== '' && (!Number.isInteger(Number(b.crates)) || Number(b.crates) < 0);
+    const qtyHint = !(q > 0) && weighed && unitKg > 0 ? Math.round(gross / unitKg) : 0; // a bag weighed but not counted yet: the pieces it should hold
+    const grossBad = b.gross.trim() !== '' && !(grossN >= 0);
     const qtyBad = !(q > 0) || !Number.isInteger(q);
-    return { q, net, gross, tare: Number.isFinite(tareN) && tareN > 0 ? round3(tareN) : 0, weighed, autoKg, qtyHint, empty, qtyBad: !empty && qtyBad, tareBad: !empty && tareBad, cratesBad: !empty && cratesBad };
+    return { q, gross, weighed, autoKg, qtyHint, empty, qtyBad: !empty && qtyBad, grossBad: !empty && grossBad };
   });
   const used = rows.map((r, i) => ({ ...r, src: bags[i] })).filter((r) => !r.empty);
   const totalQty = used.reduce((t, r) => t + (r.q > 0 ? r.q : 0), 0);
-  const totalKg = round3(used.reduce((t, r) => t + r.net, 0)); // NET material weight
-  const totalTare = round3(used.reduce((t, r) => t + r.tare, 0));
   const totalGross = round3(used.reduce((t, r) => t + r.gross, 0));
+
+  // EMPTY CRATES (optional, weighed on their own): NET weight = total gross weight − total weight of the empty crates
+  const [showCrates, setShowCrates] = useState(false);
+  const [crates, setCrates] = useState<{ qty: string; weight: string }[]>([]);
+  const crateLines = crates.filter((c) => c.qty.trim() !== '' || c.weight.trim() !== '');
+  const crateQty = crateLines.reduce((t, c) => t + (Number(c.qty) || 0), 0);
+  const crateKg = round3(crateLines.reduce((t, c) => t + (Number(c.weight) || 0), 0));
+  const cratesBad = crateLines.some((c) => !(Number(c.weight) >= 0) || c.weight.trim() === '' || (c.qty.trim() !== '' && !(Number.isInteger(Number(c.qty)) && Number(c.qty) >= 0)));
+  const totalKg = round3(Math.max(0, totalGross - crateKg)); // NET weight — what is saved as the dispatch weight
+  const netBad = crateKg > totalGross;
+
+  // SCRAP (optional): per type, lines of bag + weight, each type with its subtotal; ADDED (not subtracted), shown beside the net weight
+  const prior = useDispatchExtras();
+  const [showScrap, setShowScrap] = useState(false);
+  const [scrap, setScrap] = useState<{ type: string; rows: { bag: string; weight: string }[] }[]>([]);
+  const scrapTypes = useMemo(() => [...new Set([...DEFAULT_SCRAP_TYPES, ...prior.items.flatMap((x) => x.scrap.map((l) => l.type))])], [prior.items]);
+  const scrapLines = scrap.flatMap((g) => g.rows.filter((r) => r.weight.trim() !== '' || r.bag.trim() !== '').map((r) => ({ type: g.type.trim(), bag: r.bag.trim() === '' ? undefined : Number(r.bag), weight: Number(r.weight) })));
+  const scrapBad = scrap.some((g) => g.rows.some((r) => (r.weight.trim() !== '' || r.bag.trim() !== '') && (!(Number(r.weight) > 0) || g.type.trim() === '')));
+  const scrapTotal = round3(scrapLines.reduce((t, l) => t + (l.weight > 0 ? l.weight : 0), 0));
+  // what a draft already holds
+  const loaded = useMemo(() => (draft ? prior.of(draft.dispatchNo) : undefined), [draft, prior.items]);
+  const [seeded, setSeeded] = useState(false);
+  useEffect(() => {
+    if (seeded || !loaded) return;
+    setSeeded(true);
+    if (loaded.crates.length) {
+      setShowCrates(true);
+      setCrates(loaded.crates.map((c) => ({ qty: c.qty ? String(c.qty) : '', weight: String(c.weight) })));
+    }
+    if (loaded.scrap.length) {
+      setShowScrap(true);
+      const by = new Map<string, { bag: string; weight: string }[]>();
+      for (const l of loaded.scrap) by.set(l.type, [...(by.get(l.type) ?? []), { bag: l.bag != null ? String(l.bag) : '', weight: String(l.weight) }]);
+      setScrap([...by.entries()].map(([type, rows]) => ({ type, rows })));
+    }
+  }, [loaded, seeded]);
+
   const over = totalQty > avail;
-  const anyBad = used.some((r) => r.qtyBad || r.tareBad || r.cratesBad);
+  const anyBad = used.some((r) => r.qtyBad || r.grossBad) || cratesBad || netBad || scrapBad;
   const bagsOk = !!fg && used.length > 0 && totalQty > 0 && !over && !anyBad;
   const invalid = !bagsOk || !vehicle.trim();
   const payloadBags = () =>
     used.map((r) => ({
       qty: r.q,
-      weight: r.net,
-      ...(r.weighed ? { gross: round3(Number(r.src.gross)) } : {}),
-      ...(r.tare ? { tare: r.tare } : {}),
-      ...(r.src.crates.trim() !== '' ? { crates: Number(r.src.crates) } : {}),
+      weight: r.gross, // the scale weight of the bag; the crates are taken off the dispatch total (Net = Gross − Empty Crates)
       ...(r.src.note.trim() ? { note: r.src.note.trim() } : {}),
       ...(r.src.packedAt ? { packedAt: r.src.packedAt } : {}),
     }));
+  const extras = (no: string) => api.saveDispatchExtras(no, crateLines.map((c) => ({ qty: Number(c.qty) || 0, weight: Number(c.weight) || 0 })), scrapLines).then(() => window.dispatchEvent(new Event(EXTRAS_CHANGED)));
 
   const setBag = (i: number, k: 'qty' | 'gross' | 'tare' | 'crates' | 'note', v: string) => setBags((list) => list.map((b, j) => (j === i ? { ...b, [k]: v } : b)));
 
   const saveDraft = async () => {
     const run1 = () =>
-      run((now) => api.saveDispatchDraft(draft?.dispatchNo ?? null, { fgId, vehicleNo: vehicle, date, bags: payloadBags() }, tsFor(date, now)), {
+      run(async (now) => {
+        const no = await api.saveDispatchDraft(draft?.dispatchNo ?? null, { fgId, vehicleNo: vehicle, date, bags: payloadBags() }, tsFor(date, now));
+        await extras(String(no ?? draft?.dispatchNo));
+      }, {
         title: 'Draft saved',
         message: `${fmtNum(totalQty)} PCS in ${used.length} bag${used.length === 1 ? '' : 's'} (${totalKg.toFixed(3)} KG net) — open it from Dispatch → Continue to go on.`,
       });
@@ -339,11 +371,15 @@ export function NewDispatchModal({ fgId: initial, draftNo, onClose }: { fgId: st
             // the draft as it is on the form now, then sent
             await api.saveDispatchDraft(draft.dispatchNo, { fgId, vehicleNo: vehicle, date, bags: payloadBags() }, tsFor(date, now));
             await api.markDispatched(draft.dispatchNo, vehicle, tsFor(date, now));
+            await extras(draft.dispatchNo);
           },
           { title: 'Goods dispatched', message: `${draft.dispatchNo}: ${fmtNum(totalQty)} PCS in ${used.length} bag${used.length === 1 ? '' : 's'} on ${vehicle.toUpperCase()}.` },
         )
       : await withDocNo(doc.custom, () =>
-          run((now) => api.createDispatch({ fgId, vehicleNo: vehicle, date, status: 'Dispatched', bags: payloadBags() }, tsFor(date, now)), {
+          run(async (now) => {
+            const no = await api.createDispatch({ fgId, vehicleNo: vehicle, date, status: 'Dispatched', bags: payloadBags() }, tsFor(date, now));
+            if (crateLines.length || scrapLines.length) await extras(String(no));
+          }, {
             title: 'Goods dispatched',
             message: `${totalQty} PCS in ${used.length} bag${used.length === 1 ? '' : 's'} on ${vehicle.toUpperCase()}.`,
           }),
@@ -412,18 +448,13 @@ export function NewDispatchModal({ fgId: initial, draftNo, onClose }: { fgId: st
             </Field>
           </div>
 
-          <div className="section-label">Bags / Packages</div>
           <div className="bag-scroll">
-            <table className="bag-tbl big tare">
+            <table className="bag-tbl disp-items">
               <thead>
                 <tr>
-                  <th>Bag</th>
-                  <th>Gross Weight (KG)</th>
-                  <th title="Weight of the empty crate / bag — deducted from the gross weight">Empty Crate / Bag (KG)</th>
-                  <th>Net Material (KG)</th>
-                  <th>Qty (PCS)</th>
-                  <th title="Optional">Crates</th>
-                  <th title="Optional">Note</th>
+                  <th>Bag No.</th>
+                  <th>Qty (nags)</th>
+                  <th>Weight — gross (KG)</th>
                   <th />
                 </tr>
               </thead>
@@ -437,29 +468,10 @@ export function NewDispatchModal({ fgId: initial, draftNo, onClose }: { fgId: st
                         {b.packedAt && <div className="sub" title="Packed (first saved) at">{fmtDateTime(b.packedAt)}</div>}
                       </td>
                       <td>
-                        <input className="input num" type="number" inputMode="decimal" min={0} step="any" value={b.gross} placeholder={r.autoKg ? String(round3(r.autoKg + r.tare)) : '0.000'} autoFocus={i === bags.length - 1 && i > 0} onChange={(e) => setBag(i, 'gross', e.target.value)} aria-label={`Bag ${i + 1} gross weight`} />
-                      </td>
-                      <td>
-                        <input className={`input num ${r.tareBad ? 'bad' : ''}`} type="number" inputMode="decimal" min={0} step="any" value={b.tare} placeholder="0.000" onChange={(e) => setBag(i, 'tare', e.target.value)} aria-label={`Bag ${i + 1} empty crate / bag weight`} />
-                      </td>
-                      <td className="net-cell">
-                        {r.empty ? (
-                          <span className="muted">—</span>
-                        ) : (
-                          <>
-                            <b className={r.tareBad ? 'loss' : ''}>{r.net.toFixed(3)}</b>
-                            {!r.weighed && r.net > 0 && <div className="sub">est. from qty</div>}
-                          </>
-                        )}
-                      </td>
-                      <td>
                         <input className={`input num ${r.qtyBad ? 'bad' : ''}`} type="number" inputMode="numeric" min={1} value={b.qty} placeholder={r.qtyHint ? `≈ ${r.qtyHint}` : ''} onChange={(e) => setBag(i, 'qty', e.target.value)} aria-label={`Bag ${i + 1} quantity`} />
                       </td>
                       <td>
-                        <input className={`input num crates ${r.cratesBad ? 'bad' : ''}`} type="number" inputMode="numeric" min={0} step={1} value={b.crates} onChange={(e) => setBag(i, 'crates', e.target.value)} aria-label={`Bag ${i + 1} crate count`} />
-                      </td>
-                      <td>
-                        <input className="input note" maxLength={200} value={b.note} placeholder="Optional" onChange={(e) => setBag(i, 'note', e.target.value)} aria-label={`Bag ${i + 1} note`} />
+                        <input className={`input num ${r.grossBad ? 'bad' : ''}`} type="number" inputMode="decimal" min={0} step="any" value={b.gross} placeholder={r.autoKg ? String(r.autoKg) : '0.000'} onChange={(e) => setBag(i, 'gross', e.target.value)} aria-label={`Bag ${i + 1} gross weight`} />
                       </td>
                       <td>
                         {bags.length > 1 && (
@@ -475,29 +487,111 @@ export function NewDispatchModal({ fgId: initial, draftNo, onClose }: { fgId: st
               <tfoot>
                 <tr>
                   <td>
-                    {/* the next bag usually goes in the same kind of crate with the same count: carry those over */}
-                    <button className="btn btn-sm btn-soft" onClick={() => setBags((list) => { const last = list[list.length - 1]; return [...list, { ...emptyBag(), qty: last?.qty ?? '', tare: last?.tare ?? '', crates: last?.crates ?? '' }]; })}>
+                    <button className="btn btn-sm btn-soft" onClick={() => setBags((list) => [...list, emptyBag()])}>
                       <Plus size={14} /> Add bag
                     </button>
                   </td>
-                  <td className="num muted">{totalGross.toFixed(3)}</td>
-                  <td className="num muted">{totalTare > 0 ? `− ${totalTare.toFixed(3)}` : '0.000'}</td>
-                  <td className="strong num">{totalKg.toFixed(3)} KG</td>
-                  <td className={`strong num ${over ? 'loss' : ''}`}>{fmtNum(totalQty)} PCS</td>
-                  <td colSpan={3} />
+                  <td className={`strong num ${over ? 'loss' : ''}`}>{fmtNum(totalQty)}</td>
+                  <td className="strong num">{totalGross.toFixed(3)} KG</td>
+                  <td />
                 </tr>
               </tfoot>
             </table>
           </div>
-          {over && <div className="callout err">Total {fmtNum(totalQty)} PCS is more than the {fmtNum(avail)} PCS available for this job.</div>}
-          {used.some((r) => r.qtyBad) && <div className="callout warn">Enter the pieces (Qty) for every bag that has a weight — or clear the bag.</div>}
-          {used.some((r) => r.tareBad) && <div className="callout warn">The empty crate / bag weight must be less than the gross weight.</div>}
-          {used.some((r) => r.cratesBad) && <div className="callout warn">Crates must be a whole number.</div>}
-          {!over && totalQty > 0 && (
-            <div className="hint muted" style={{ marginTop: 10, fontSize: 12.5 }}>
-              Net material weight = Gross weight − Empty crate / bag weight. The net weight is what is saved as the dispatch weight. A gross weight left blank is estimated from {unitKg} kg per piece. Empty bags are not saved.
+
+          <div className="disp-opt">
+            {!showCrates && (
+              <button type="button" className="btn btn-sm btn-subtle" onClick={() => { setShowCrates(true); setCrates((l) => (l.length ? l : [{ qty: '', weight: '' }])); }}>
+                <Plus size={14} /> Empty Crates
+              </button>
+            )}
+            {!showScrap && (
+              <button type="button" className="btn btn-sm btn-subtle" onClick={() => { setShowScrap(true); setScrap((l) => (l.length ? l : [{ type: DEFAULT_SCRAP_TYPES[0], rows: [{ bag: '', weight: '' }] }])); }}>
+                <Plus size={14} /> Scrap
+              </button>
+            )}
+          </div>
+
+          {showCrates && (
+            <div className="disp-block">
+              <div className="disp-block-head">
+                <b>Empty Crates</b>
+                <span className="muted text-sm">Weighed on their own — their weight is taken off the gross weight</span>
+                <button type="button" className="icon-btn" title="Remove the empty crates" aria-label="Remove the empty crates" onClick={() => { setShowCrates(false); setCrates([]); }}><X size={15} /></button>
+              </div>
+              <table className="bag-tbl disp-items">
+                <thead><tr><th>#</th><th>Crate qty (nags)</th><th>Weight (KG)</th><th /></tr></thead>
+                <tbody>
+                  {crates.map((c, i) => (
+                    <tr key={i}>
+                      <td className="muted">{i + 1}</td>
+                      <td><input className="input num" type="number" inputMode="numeric" min={0} step={1} value={c.qty} onChange={(e) => setCrates((l) => l.map((x, k) => (k === i ? { ...x, qty: e.target.value } : x)))} aria-label={`Crate line ${i + 1} quantity`} /></td>
+                      <td><input className="input num" type="number" inputMode="decimal" min={0} step="any" value={c.weight} onChange={(e) => setCrates((l) => l.map((x, k) => (k === i ? { ...x, weight: e.target.value } : x)))} aria-label={`Crate line ${i + 1} weight`} /></td>
+                      <td>{crates.length > 1 && <button className="icon-btn" aria-label="Remove line" onClick={() => setCrates((l) => l.filter((_, k) => k !== i))}><X size={15} /></button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td><button className="btn btn-sm btn-soft" onClick={() => setCrates((l) => [...l, { qty: '', weight: '' }])}><Plus size={14} /> Add crate</button></td>
+                    <td className="strong num">{fmtNum(crateQty)}</td>
+                    <td className="strong num">{crateKg.toFixed(3)} KG</td>
+                    <td />
+                  </tr>
+                </tfoot>
+              </table>
             </div>
           )}
+
+          {showScrap && (
+            <div className="disp-block">
+              <div className="disp-block-head">
+                <b>Scrap</b>
+                <span className="muted text-sm">Added, not subtracted — shown beside the net weight</span>
+                <button type="button" className="icon-btn" title="Remove the scrap" aria-label="Remove the scrap" onClick={() => { setShowScrap(false); setScrap([]); }}><X size={15} /></button>
+              </div>
+              <datalist id="scrap-types">{scrapTypes.map((t) => <option key={t} value={t} />)}</datalist>
+              {scrap.map((g, gi) => {
+                const sub = round3(g.rows.reduce((t, r) => t + (Number(r.weight) > 0 ? Number(r.weight) : 0), 0));
+                return (
+                  <div className="disp-scrap" key={gi}>
+                    <div className="disp-scrap-head">
+                      <input className="input" list="scrap-types" value={g.type} placeholder="Scrap type — choose or type a new one" onChange={(e) => setScrap((l) => l.map((x, k) => (k === gi ? { ...x, type: e.target.value } : x)))} aria-label="Scrap type" />
+                      <span className="strong num">{sub.toFixed(3)} KG</span>
+                      <button className="icon-btn" title="Remove this scrap type" aria-label="Remove this scrap type" onClick={() => setScrap((l) => l.filter((_, k) => k !== gi))}><X size={15} /></button>
+                    </div>
+                    <table className="bag-tbl disp-items">
+                      <thead><tr><th>Bag</th><th>Weight (KG)</th><th /></tr></thead>
+                      <tbody>
+                        {g.rows.map((r, ri) => (
+                          <tr key={ri}>
+                            <td><input className="input num" type="number" inputMode="numeric" min={1} value={r.bag} placeholder="Bag no." onChange={(e) => setScrap((l) => l.map((x, k) => (k === gi ? { ...x, rows: x.rows.map((y, m) => (m === ri ? { ...y, bag: e.target.value } : y)) } : x)))} aria-label="Scrap bag number" /></td>
+                            <td><input className="input num" type="number" inputMode="decimal" min={0} step="any" value={r.weight} onChange={(e) => setScrap((l) => l.map((x, k) => (k === gi ? { ...x, rows: x.rows.map((y, m) => (m === ri ? { ...y, weight: e.target.value } : y)) } : x)))} aria-label="Scrap weight" /></td>
+                            <td>{g.rows.length > 1 && <button className="icon-btn" aria-label="Remove line" onClick={() => setScrap((l) => l.map((x, k) => (k === gi ? { ...x, rows: x.rows.filter((_, m) => m !== ri) } : x)))}><X size={15} /></button>}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot><tr><td colSpan={3}><button className="btn btn-sm btn-soft" onClick={() => setScrap((l) => l.map((x, k) => (k === gi ? { ...x, rows: [...x.rows, { bag: '', weight: '' }] } : x)))}><Plus size={14} /> Add bag</button></td></tr></tfoot>
+                    </table>
+                  </div>
+                );
+              })}
+              <button className="btn btn-sm btn-subtle" onClick={() => setScrap((l) => [...l, { type: '', rows: [{ bag: '', weight: '' }] }])}><Plus size={14} /> Add another scrap type</button>
+            </div>
+          )}
+
+          <div className="disp-sum">
+            <div><span>Qty (nags)</span><b>{fmtNum(totalQty)}</b></div>
+            <div><span>Gross weight</span><b>{totalGross.toFixed(3)} KG</b></div>
+            {showCrates && <div><span>Empty crates</span><b>− {crateKg.toFixed(3)} KG</b></div>}
+            <div className="disp-net"><span>Net weight</span><b>{totalKg.toFixed(3)} KG</b></div>
+            {showScrap && <div className="disp-scrap-total"><span>Scrap total</span><b>{scrapTotal.toFixed(3)} KG</b></div>}
+          </div>
+          {over && <div className="callout err">Total {fmtNum(totalQty)} is more than the {fmtNum(avail)} available for this job.</div>}
+          {used.some((r) => r.qtyBad) && <div className="callout warn">Enter the Qty (nags) for every bag that has a weight — or clear the bag.</div>}
+          {cratesBad && <div className="callout warn">Every empty-crate line needs a weight; the quantity must be a whole number.</div>}
+          {netBad && <div className="callout err">The empty crates weigh more than the gross weight of the bags.</div>}
+          {scrapBad && <div className="callout warn">Every scrap line needs a type and a weight above 0.</div>}
         </>
       )}
     </Modal>
@@ -544,6 +638,8 @@ function PackingList({ d, onClose }: { d: Dispatch; onClose: () => void }) {
   const flowOfJob = (jobNo: string) => pflow.of(state.jobs.find((x) => x.jobNo === jobNo)?.productId ?? '');
   const p = getProduct(state, d.productId);
   const tare = dispatchTare(d);
+  const ex = useDispatchExtras().of(d.dispatchNo);
+  const sm = packSummary(d, ex);
   return (
     <Modal
       open
@@ -557,10 +653,10 @@ function PackingList({ d, onClose }: { d: Dispatch; onClose: () => void }) {
           <button className="btn" onClick={() => printRouteCard(state, d.jobNo, flowOfJob(d.jobNo))}>
             <ClipboardList size={15} /> Print Route Card
           </button>
-          <button className="btn" onClick={() => void exportPackingListXlsx(state, d, currentUserName()).catch((e) => toast({ kind: 'error', title: 'Could not export', message: e instanceof Error ? e.message : String(e) }))}>
+          <button className="btn" onClick={() => void exportPackingListXlsx(state, d, currentUserName(), ex).catch((e) => toast({ kind: 'error', title: 'Could not export', message: e instanceof Error ? e.message : String(e) }))}>
             <FileSpreadsheet size={15} /> Excel
           </button>
-          <button className="btn btn-primary" onClick={() => printPackingList(state, d)}>
+          <button className="btn btn-primary" onClick={() => printPackingList(state, d, ex)}>
             <Printer size={15} /> Print / PDF
           </button>
         </>
@@ -606,10 +702,10 @@ function PackingList({ d, onClose }: { d: Dispatch; onClose: () => void }) {
             <th>Bag No.</th>
             <th>Product</th>
             <th>Job No.</th>
-            <th className="r">Quantity</th>
+            <th className="r">Qty (nags)</th>
             {tare > 0 && <th className="r">Gross</th>}
             {tare > 0 && <th className="r">Crate / Bag</th>}
-            <th className="r">{tare > 0 ? 'Net Weight' : 'Weight'}</th>
+            <th className="r">{tare > 0 ? 'Net Weight' : 'Gross Weight'}</th>
           </tr>
         </thead>
         <tbody>
@@ -634,10 +730,28 @@ function PackingList({ d, onClose }: { d: Dispatch; onClose: () => void }) {
             <td className="r qty-cell">{d.qty} PCS</td>
             {tare > 0 && <td className="r num">{dispatchGross(d).toFixed(3)} KG</td>}
             {tare > 0 && <td className="r num muted">{tare.toFixed(3)} KG</td>}
-            <td className="r strong num">{d.weight.toFixed(3)} KG</td>
+            <td className="r strong num">{(tare > 0 ? d.weight : sm.gross).toFixed(3)} KG</td>
           </tr>
         </tbody>
       </table>
+      {tare === 0 && (sm.crates.weight > 0 || sm.scrapTotal > 0) && (
+        <div className="info-strip" style={{ marginTop: 14 }}>
+          <div><div className="l">Total Nags</div><div className="v">{fmtNum(d.qty)}</div></div>
+          <div><div className="l">Gross Weight</div><div className="v mono">{sm.gross.toFixed(3)} KG</div></div>
+          {sm.crates.weight > 0 && <div><div className="l">Empty Crates</div><div className="v mono">{sm.crates.qty} · {sm.crates.weight.toFixed(3)} KG</div></div>}
+          {sm.crates.weight > 0 && <div><div className="l">Net Weight</div><div className="v mono">{d.weight.toFixed(3)} KG</div></div>}
+          {sm.scrapTotal > 0 && <div><div className="l">Scrap Total</div><div className="v mono">{sm.scrapTotal.toFixed(3)} KG</div></div>}
+        </div>
+      )}
+      {sm.scrap.length > 0 && (
+        <table className="tbl" style={{ marginTop: 12 }}>
+          <thead><tr><th>Scrap type</th><th className="r">Bags</th><th className="r">Weight</th></tr></thead>
+          <tbody>
+            {sm.scrap.map((g) => <tr key={g.type}><td>{g.type}</td><td className="r num">{g.bags}</td><td className="r num">{g.weight.toFixed(3)} KG</td></tr>)}
+            <tr><td className="strong">Scrap Total</td><td /><td className="r strong num">{sm.scrapTotal.toFixed(3)} KG</td></tr>
+          </tbody>
+        </table>
+      )}
     </Modal>
   );
 }

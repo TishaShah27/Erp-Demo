@@ -18,7 +18,8 @@ export type ResourceSection =
   | 'Workflow'
   | 'Die Management'
   | 'Reports & Masters'
-  | 'Accounting';
+  | 'Accounting'
+  | 'SAP';
 
 export interface AppResourceDefinition {
   /** Database/permission resource key (e.g. 'purchase_dashboard') */
@@ -376,6 +377,24 @@ const BASE_RESOURCES: AppResourceDefinition[] = [
     section: 'Workflow',
     sort: 105,
     writable: true,
+    defaultLevels: { operator: 'read', qc: 'read' },
+  },
+  {
+    key: 'sap',
+    route: 'sap',
+    label: 'SAP — Training & SOP',
+    section: 'SAP',
+    sort: 900,
+    writable: true,
+    defaultLevels: { accounts: 'read', qc: 'read', operator: 'read', viewer: 'read' },
+  },
+  {
+    key: 'heat_treatment_reports',
+    route: 'heat-treatment-reports',
+    label: 'Heat Treatment Reports',
+    section: 'Workflow',
+    sort: 107,
+    writable: false,
     defaultLevels: { operator: 'read', qc: 'read' },
   },
   {

@@ -28,7 +28,7 @@ export function useDocNo(docKey: string, enabled = true) {
 
 export function DocNoField({ label = 'Number', no, setNo, full }: { label?: string; no: string; setNo: (v: string) => void; full?: boolean }) {
   return (
-    <Field label={label} full={full} hint="Numbered automatically — you can change it. A number already in use is not accepted.">
+    <Field label={label} full={full} hint="Automatic — you can change it">
       <input className="input" value={no} onChange={(e) => setNo(e.target.value)} placeholder="Automatic" maxLength={40} />
     </Field>
   );

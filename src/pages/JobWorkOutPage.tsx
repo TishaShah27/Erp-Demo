@@ -24,13 +24,14 @@ import {
 } from '../jobworkout/service';
 import { useStore } from '../store/StoreContext';
 import { DocButtons, DocMenu } from '../export/docOutput';
+import { RETURNS_CHANGED, containerBalances, decideReturn, reopenReturn, useReturns, type ContainerReturn } from '../jobworkout/returns';
 import * as docs from '../export/documents';
 import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
 import { usePaged } from '../components/Pager';
 
 const PROCESSES = ['Cutting', 'Forging', 'Trimming', 'Heat Treatment', 'CNC Machining', 'VMC', 'Machining', 'Plating', 'Grinding', 'Other'];
-const UOMS = ['PCS', 'KG', 'SET'];
+const UOMS = ['KG', 'PCS', 'SET']; // work is sent out by weight, so KG comes first
 /** what an item can be packed in; anything else is typed under Other */
 const PACKS = ['Bag', 'Carton'];
 const statusChip = { Sent: 'chip chip-run', Received: 'chip chip-up', Cancelled: 'chip chip-subtle' } as const;
@@ -78,7 +79,9 @@ function Containers({ j }: { j: JobWorkOut }) {
 export function JobWorkOutPage() {
   const { toast } = useStore();
   const jw = useJobWorkOut();
-  const [tab, setTab] = useState<'entries' | 'vendors'>('entries');
+  const [tab, setTab] = useState<'entries' | 'vendors' | 'crates' | 'reports'>('entries');
+  const returns = useReturns();
+  const awaiting = returns.items.filter((r) => r.status === 'Pending').length;
   const [q, setQ] = useState('');
   const [statusF, setStatusF] = useState<'all' | OutStatus | 'late' | 'pending'>('all');
   const [editing, setEditing] = useState<JobWorkOut | 'new' | null>(null);
@@ -182,38 +185,68 @@ export function JobWorkOutPage() {
         </div>
       )}
 
-      <div className="fstats">
-        <div className="fstat fstat-run">
-          <span>With others</span>
-          <b>{sent.length}</b>
-        </div>
-        <div className={`fstat ${soon.length ? 'fstat-hold' : ''}`}>
-          <span>Due soon</span>
-          <b>{soon.length}</b>
-        </div>
-        <div className="fstat">
-          <span>Overdue</span>
-          <b style={{ color: late.length ? 'var(--crit)' : undefined }}>{late.length}</b>
-        </div>
-        <div className="fstat fstat-free">
-          <span>Received back</span>
-          <b>{jw.items.filter((j) => j.status === 'Received').length}</b>
-        </div>
-        <div className={`fstat ${cratesOut + boxesOut ? 'fstat-hold' : ''}`}>
-          <span>Crates / Boxes pending</span>
-          <b>
-            {cratesOut} <small>crates</small> · {boxesOut} <small>boxes</small>
-          </b>
-        </div>
-      </div>
-
       {jw.items.length > 0 && (
         <div style={{ marginBottom: 16 }}>
-          <Tabs value={tab} onChange={setTab} items={[{ value: 'entries', label: 'Challans', count: jw.items.length }, { value: 'vendors', label: 'Vendor Summary', count: vendors.length }]} />
+          <Tabs value={tab} onChange={setTab} items={[{ value: 'entries', label: 'Challans', count: jw.items.length }, { value: 'vendors', label: 'Vendor Summary', count: vendors.length }, { value: 'reports', label: 'Reports' }, { value: 'crates', label: 'Crates tracking', count: awaiting || undefined, tone: awaiting ? 'amber' as const : undefined }]} />
         </div>
       )}
 
-      {tab === 'vendors' && jw.items.length > 0 ? (
+      {tab === 'reports' ? (
+        <>
+          <div className="fstats">
+            <div className="fstat fstat-run">
+              <span>With others</span>
+              <b>{sent.length}</b>
+            </div>
+            <div className={`fstat ${soon.length ? 'fstat-hold' : ''}`}>
+              <span>Due soon</span>
+              <b>{soon.length}</b>
+            </div>
+            <div className="fstat">
+              <span>Overdue</span>
+              <b style={{ color: late.length ? 'var(--crit)' : undefined }}>{late.length}</b>
+            </div>
+            <div className="fstat fstat-free">
+              <span>Received back</span>
+              <b>{jw.items.filter((j) => j.status === 'Received').length}</b>
+            </div>
+            <div className={`fstat ${cratesOut + boxesOut ? 'fstat-hold' : ''}`}>
+              <span>Crates / Boxes pending</span>
+              <b>
+                {cratesOut} <small>crates</small> · {boxesOut} <small>boxes</small>
+              </b>
+            </div>
+          </div>
+
+          <RejectionSummary list={jw.items} />
+
+          <div className="card">
+            <div className="card-head"><h3>Recent activity</h3><span className="sub">The latest challans given out and received back</span></div>
+            <div className="table-wrap">
+              <table className="tbl compact">
+                <thead><tr><th>When</th><th>Challan</th><Conf g="party_names"><th>Party</th></Conf><th>What happened</th><th className="r">Qty</th></tr></thead>
+                <tbody>
+                  {[...jw.items.flatMap((j) => [{ at: j.outDate, j, what: 'Given out' }, ...(j.status === 'Received' && j.receivedOn ? [{ at: j.receivedOn, j, what: 'Received back' }] : [])])]
+                    .sort((a, b) => b.at.localeCompare(a.at))
+                    .slice(0, 12)
+                    .map((x, i) => (
+                      <tr key={i}>
+                        <td className="nowrap">{fmtDate(x.at)}</td>
+                        <td className="mono">{x.j.challanNo || x.j.outNo}</td>
+                        <Conf g="party_names"><td className="strong">{x.j.vendor || '—'}</td></Conf>
+                        <td>{x.what}{x.j.process ? <span className="muted"> · {x.j.process}</span> : null}</td>
+                        <td className="r num">{qtyText(x.j)}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : null}
+      {tab === 'reports' ? null : tab === 'crates' ? (
+        <CratesTracking challans={jw.items} returns={returns} />
+      ) : tab === 'vendors' && jw.items.length > 0 ? (
         <VendorSummary list={jw.items} />
       ) : (
         <div className="card">
@@ -280,7 +313,7 @@ export function JobWorkOutPage() {
                                 <button type="button" className="btn-link strong" style={{ textAlign: 'left' }} title="View the challan and download the PDF" onClick={() => setViewing(j)}>
                                   {j.vendor || '—'}
                                 </button>
-                                <div className="sub">{[j.contact, j.phone].filter(Boolean).join(' · ')}</div>
+                                <div className="sub">{j.contact}</div>
                               </td>
                             </Conf>
                             <td>
@@ -367,7 +400,7 @@ export function JobWorkOutPage() {
       )}
 
       {viewing && <ChallanView j={viewing} onClose={() => setViewing(null)} />}
-      {receiving && <ReceiveModal entry={receiving} onClose={() => setReceiving(null)} onDone={async () => { setReceiving(null); await jw.reload(); }} />}
+      {receiving && <ReceiveModal entry={receiving} onClose={() => setReceiving(null)} onDone={async () => { setReceiving(null); await jw.reload(); window.dispatchEvent(new Event(RETURNS_CHANGED)); }} />}
       <Confirm
         open={!!deleting}
         title="Delete job work out"
@@ -392,6 +425,49 @@ export function JobWorkOutPage() {
 }
 
 // ============================================================== per vendor: crates / boxes and turnaround ===
+/** per vendor: pieces sent, pieces received back and pieces rejected (from the OK / Rejection columns when the work is received) */
+function RejectionSummary({ list }: { list: JobWorkOut[] }) {
+  const rows = useMemo(() => {
+    const by = new Map<string, { vendor: string; sent: number; back: number; rej: number; challans: number }>();
+    for (const j of list) {
+      if (j.status === 'Cancelled') continue;
+      const k = j.vendor || '—';
+      const r = by.get(k) ?? { vendor: k, sent: 0, back: 0, rej: 0, challans: 0 };
+      r.challans += 1;
+      r.sent += j.items.reduce((t, x) => t + x.qty, 0);
+      if (j.status === 'Received') {
+        r.back += j.items.reduce((t, x) => t + (x.receivedQty ?? 0), 0);
+        r.rej += j.items.reduce((t, x) => t + (x.rejectedQty ?? 0), 0);
+      }
+      by.set(k, r);
+    }
+    return [...by.values()].sort((a, b) => b.rej - a.rej || a.vendor.localeCompare(b.vendor));
+  }, [list]);
+  if (!rows.length) return null;
+  return (
+    <div className="card">
+      <div className="card-head"><h3>Vendor-wise Rejection Summary</h3><span className="sub">Qty sent, received back and rejected — per vendor (counted when the work is received)</span></div>
+      <div className="table-wrap">
+        <table className="tbl compact">
+          <thead><tr><Conf g="party_names"><th>Vendor</th></Conf><th className="r">Challans</th><th className="r">Qty sent</th><th className="r">Received back</th><th className="r">Rejected</th><th className="r">Rejection %</th></tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.vendor}>
+                <Conf g="party_names"><td className="strong">{r.vendor}</td></Conf>
+                <td className="r num">{r.challans}</td>
+                <td className="r num">{fmtNum(r.sent)}</td>
+                <td className="r num">{fmtNum(r.back)}</td>
+                <td className="r num" style={{ color: r.rej ? 'var(--crit)' : undefined }}>{fmtNum(r.rej)}</td>
+                <td className="r num">{r.back + r.rej > 0 ? `${((r.rej / (r.back + r.rej)) * 100).toFixed(1)}%` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function VendorSummary({ list }: { list: JobWorkOut[] }) {
   const vendors = vendorBalances(list);
   if (!vendors.length) return <div className="card"><Empty icon={Send} title="Nothing to sum up" text="Only cancelled entries so far." /></div>;
@@ -491,6 +567,7 @@ function ReceiveModal({ entry, onClose, onDone }: { entry: JobWorkOut; onClose: 
   const [date, setDate] = useState(entry.receivedOn || todayISO());
   const [party, setParty] = useState(entry.partyReturnChallan);
   const [qtys, setQtys] = useState<string[]>(entry.items.map((x) => String(x.receivedQty ?? x.qty)));
+  const [rejs, setRejs] = useState<string[]>(entry.items.map((x) => (x.rejectedQty != null ? String(x.rejectedQty) : '')));
   const [crates, setCrates] = useState(String(again ? entry.cratesReturned : entry.cratesSent));
   const [boxes, setBoxes] = useState(String(again ? entry.boxesReturned : entry.boxesSent));
   const [busy, setBusy] = useState(false);
@@ -499,7 +576,8 @@ function ReceiveModal({ entry, onClose, onDone }: { entry: JobWorkOut; onClose: 
   const b = Number(boxes || 0);
   const cBad = !Number.isInteger(c) || c < 0 || c > entry.cratesSent;
   const bBad = !Number.isInteger(b) || b < 0 || b > entry.boxesSent;
-  const qBad = qtys.some((x) => x.trim() !== '' && !(Number(x) >= 0));
+  const qBad = qtys.some((x) => x.trim() !== '' && !(Number(x) >= 0)) || rejs.some((x) => x.trim() !== '' && !(Number(x) >= 0));
+  const sentTotal = totalQty(entry.items);
   const left = { vendor: entry.vendor || 'the party', cratesPending: cBad ? 0 : entry.cratesSent - c, boxesPending: bBad ? 0 : entry.boxesSent - b };
   const valid = !!date && date >= entry.outDate && !cBad && !bBad && !qBad;
 
@@ -511,7 +589,7 @@ function ReceiveModal({ entry, onClose, onDone }: { entry: JobWorkOut; onClose: 
         partyReturnChallan: party.trim(),
         cratesReturned: c,
         boxesReturned: b,
-        items: entry.items.map((x, i) => ({ line: x.line, receivedQty: qtys[i].trim() === '' ? undefined : Number(qtys[i]) })),
+        items: entry.items.map((x, i) => ({ line: x.line, receivedQty: qtys[i].trim() === '' ? undefined : Number(qtys[i]), rejectedQty: rejs[i].trim() === '' ? undefined : Number(rejs[i]) })),
       });
       const pt = pendingText(left);
       toast({ kind: pt ? 'info' : 'success', title: again ? 'Return updated' : 'Marked as received back', message: pt ? `${entry.challanNo || entry.outNo} · ${pt}` : entry.challanNo || entry.outNo });
@@ -542,6 +620,12 @@ function ReceiveModal({ entry, onClose, onDone }: { entry: JobWorkOut; onClose: 
         </>
       }
     >
+      {sentTotal && (
+        <div className="callout info" style={{ marginBottom: 12 }}>
+          <Package size={16} />
+          <div>Total sent out: <b>{fmtNum(sentTotal.qty)} {sentTotal.uom}</b> in {entry.items.length} item{entry.items.length === 1 ? '' : 's'}. Say how many came back OK and how many were rejected.</div>
+        </div>
+      )}
       <div className="form-grid three">
         <Field label="Received on" required error={date && date < entry.outDate ? `Cannot be before ${fmtDate(entry.outDate)}` : null}>
           <input className="input" type="date" min={entry.outDate} max={todayISO()} value={date} onChange={(e) => setDate(e.target.value)} />
@@ -555,13 +639,14 @@ function ReceiveModal({ entry, onClose, onDone }: { entry: JobWorkOut; onClose: 
         <>
           <div className="section-label">Items received</div>
           <div className="bag-scroll">
-            <table className="bag-tbl big jwo-items">
+            <table className="bag-tbl jwo-recv">
               <thead>
                 <tr>
                   <th>#</th>
                   <th>Item</th>
-                  <th>Sent</th>
-                  <th>Received</th>
+                  <th className="r">Sent</th>
+                  <th>OK</th>
+                  <th>Rejection</th>
                 </tr>
               </thead>
               <tbody>
@@ -569,11 +654,14 @@ function ReceiveModal({ entry, onClose, onDone }: { entry: JobWorkOut; onClose: 
                   <tr key={x.line}>
                     <td className="muted">{i + 1}</td>
                     <td className="strong">{x.item}</td>
-                    <td className="num muted nowrap">
+                    <td className="num muted nowrap r">
                       {fmtNum(x.qty)} {x.uom}
                     </td>
                     <td>
                       <NumInput value={qtys[i]} onChange={(v) => setQtys((l) => l.map((y, k) => (k === i ? v : y)))} suffix={x.uom} step="any" />
+                    </td>
+                    <td>
+                      <NumInput value={rejs[i]} onChange={(v) => setRejs((l) => l.map((y, k) => (k === i ? v : y)))} suffix={x.uom} step="any" />
                     </td>
                   </tr>
                 ))}
@@ -629,8 +717,8 @@ interface PackRow {
   weight: string;
   items: ItemRow[];
 }
-const blankItem = (uom = 'PCS'): ItemRow => ({ item: '', qty: '', uom, weight: '' });
-const blankPack = (type = 'Bag', uom = 'PCS'): PackRow => ({ type, weight: '', items: [blankItem(uom)] });
+const blankItem = (uom = 'KG'): ItemRow => ({ item: '', qty: '', uom, weight: '' });
+const blankPack = (type = 'Bag', uom = 'KG'): PackRow => ({ type, weight: '', items: [blankItem(uom)] });
 /** the select shows Bag / Carton / Other; Other opens a box for the word */
 const packChoice = (t: string) => (PACKS.includes(t) ? t : 'Other');
 const filled = (r: ItemRow) => r.item.trim() !== '' || r.qty.trim() !== '' || r.weight.trim() !== '';
@@ -821,9 +909,6 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
           <Field label="Contact person">
             <input className="input" value={f.contact} onChange={(e) => set('contact', e.target.value)} />
           </Field>
-          <Field label="Phone">
-            <input className="input" value={f.phone} onChange={(e) => set('phone', e.target.value)} />
-          </Field>
           <Field label="Due date" hint="Leave empty if there is none" error={f.dueDate && f.dueDate < f.outDate ? 'Cannot be before the date given' : null}>
             <input className="input" type="date" value={f.dueDate} min={f.outDate} onChange={(e) => set('dueDate', e.target.value)} />
           </Field>
@@ -953,7 +1038,7 @@ function ChallanView({ j, onClose }: { j: JobWorkOut; onClose: () => void }) {
     >
       <div className="kv-grid">
         {canSee('party_names') && <div><div className="k muted text-sm">Given to</div><div className="strong">{j.vendor || '—'}</div></div>}
-        <div><div className="k muted text-sm">Contact</div><div>{[j.contact, j.phone].filter(Boolean).join(' · ') || '—'}</div></div>
+        <div><div className="k muted text-sm">Contact</div><div>{j.contact || '—'}</div></div>
         <div><div className="k muted text-sm">Work to be done</div><div>{j.process || '—'}</div></div>
         <div><div className="k muted text-sm">Due date</div><div>{j.dueDate ? fmtDate(j.dueDate) : '—'}</div></div>
         {j.status === 'Received' && <div><div className="k muted text-sm">Received on</div><div>{j.receivedOn ? fmtDate(j.receivedOn) : '—'}{j.partyReturnChallan ? ` · party challan ${j.partyReturnChallan}` : ''}</div></div>}
@@ -976,6 +1061,274 @@ function ChallanView({ j, onClose }: { j: JobWorkOut; onClose: () => void }) {
         </div>
       )}
       {j.remarks && <p className="muted" style={{ marginTop: 14 }}>Remarks: {j.remarks}</p>}
+    </Modal>
+  );
+}
+
+
+// ============================================================== crates tracking ===
+const RETURN_CHIP: Record<string, string> = { Pending: 'chip chip-wait', Approved: 'chip chip-up', Rejected: 'chip chip-hot', 'Partly rejected': 'chip chip-high' };
+const kindName = (k: 'crates' | 'boxes', n = 2) => (k === 'crates' ? (n === 1 ? 'crate' : 'crates') : n === 1 ? 'box' : 'boxes');
+
+/**
+ * Job Work Out → Crates tracking: the plastic crates and packing boxes sent to the parties and what came back. Every return is checked: how many are
+ * approved (good) and how many rejected (damaged, dirty, wrong) with the reason. "By party" shows each party's balance.
+ */
+function CratesTracking({ challans, returns }: { challans: JobWorkOut[]; returns: ReturnType<typeof useReturns> }) {
+  const { toast } = useStore();
+  const [view, setView] = useState<'returns' | 'party'>('returns');
+  const [statusF, setStatusF] = useState('all');
+  const [kindF, setKindF] = useState('all');
+  const [vendorF, setVendorF] = useState('all');
+  const [q, setQ] = useState('');
+  const [checking, setChecking] = useState<ContainerReturn | null>(null);
+  const items = returns.items;
+  const names = canSee('party_names');
+
+  const balances = useMemo(() => containerBalances(challans, items), [challans, items]);
+  const waiting = items.filter((r) => r.status === 'Pending');
+  const sum = (f: (r: ContainerReturn) => number, only?: 'crates' | 'boxes') => items.filter((r) => !only || r.kind === only).reduce((t, r) => t + f(r), 0);
+  const withParty = balances.reduce((t, b) => t + b.crates.withParty + b.boxes.withParty, 0);
+  const rejected = sum((r) => r.rejectedQty);
+  const vendors = [...new Set(items.map((r) => r.vendor).filter(Boolean))].sort();
+
+  const rows = items
+    .filter((r) => statusF === 'all' || r.status === statusF)
+    .filter((r) => kindF === 'all' || r.kind === kindF)
+    .filter((r) => vendorF === 'all' || r.vendor === vendorF)
+    .filter((r) => matches(q, r.challanNo, r.outNo, r.reason, r.decidedBy, searchable(r.vendor)));
+  const pg = usePaged(rows, `${statusF}|${kindF}|${vendorF}|${q}`);
+
+  const undo = async (r: ContainerReturn) => {
+    try {
+      await reopenReturn(r.id);
+      await returns.reload();
+      toast({ kind: 'success', title: 'Check undone', message: `${r.qty} ${kindName(r.kind, r.qty)} are waiting to be checked again.` });
+    } catch (e) {
+      toast({ kind: 'error', title: 'Could not undo', message: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  return (
+    <>
+      {returns.error && <div className="callout warn" style={{ marginBottom: 16 }}>{returns.error}</div>}
+      <div className="fstats">
+        <div className={`fstat ${waiting.length ? 'fstat-hold' : ''}`}>
+          <span>Waiting to be checked</span>
+          <b>{waiting.reduce((t, r) => t + r.qty, 0)}</b>
+        </div>
+        <div className="fstat fstat-free">
+          <span>Approved</span>
+          <b>{sum((r) => r.approvedQty)}</b>
+        </div>
+        <div className="fstat">
+          <span>Rejected</span>
+          <b style={{ color: rejected ? 'var(--crit)' : undefined }}>{rejected}</b>
+        </div>
+        <div className="fstat fstat-run">
+          <span>Still with the parties</span>
+          <b>{withParty}</b>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-head ct-head">
+          <Tabs value={view} onChange={setView} items={[{ value: 'returns', label: 'Returns', count: items.length }, { value: 'party', label: 'By party', count: balances.length }]} />
+          {view === 'returns' && (
+            <div className="toolbar ct-toolbar" style={{ padding: 0, marginLeft: 'auto' }}>
+              <Search value={q} onChange={setQ} placeholder={names ? 'Search challan, party, reason…' : 'Search challan, reason…'} />
+              <FilterMenu
+                groups={[
+                  { label: 'Status', value: statusF, onChange: setStatusF, options: [{ value: 'all', label: 'All', count: items.length }, ...(['Pending', 'Approved', 'Partly rejected', 'Rejected'] as const).map((v) => ({ value: v, label: v === 'Pending' ? 'Waiting to be checked' : v, count: items.filter((r) => r.status === v).length }))] },
+                  { label: 'Kind', value: kindF, onChange: setKindF, options: [{ value: 'all', label: 'Crates and boxes' }, { value: 'crates', label: 'Crates' }, { value: 'boxes', label: 'Boxes' }] },
+                  ...(names && vendors.length ? [{ label: 'Party', value: vendorF, onChange: setVendorF, options: [{ value: 'all', label: 'All parties' }, ...vendors.map((v) => ({ value: v, label: v }))] }] : []),
+                ]}
+              />
+              {rows.length > 0 && (
+                <ListButtons
+                  doc={() => ({
+                    filename: 'Crates-Returns',
+                    title: 'Crates and Boxes — Returns',
+                    form: FORM_FORMATS.jobWorkOut,
+                    rows: rows.map((r) => ({ date: r.returnedOn, dc: r.challanNo || r.outNo, party: names ? r.vendor : '', kind: kindName(r.kind, 2), qty: r.qty, status: r.status === 'Pending' ? 'Waiting to be checked' : r.status, approved: r.status === 'Pending' ? '' : r.approvedQty, rejected: r.status === 'Pending' ? '' : r.rejectedQty, reason: r.reason, by: r.decidedBy })),
+                    cols: [{ label: 'Returned', key: 'date', kind: 'date' }, { label: 'Challan', key: 'dc' }, { label: 'Party', key: 'party', width: 24 }, { label: 'Kind', key: 'kind' }, { label: 'Qty', key: 'qty', kind: 'num' }, { label: 'Status', key: 'status', width: 20 }, { label: 'Approved', key: 'approved', kind: 'num' }, { label: 'Rejected', key: 'rejected', kind: 'num' }, { label: 'Reason', key: 'reason', width: 30 }, { label: 'Checked by', key: 'by' }],
+                    totals: ['qty', 'approved', 'rejected'],
+                  })}
+                />
+              )}
+            </div>
+          )}
+        </div>
+
+        {view === 'returns' &&
+          (!returns.loaded ? (
+            <div className="card-center-msg">Loading…</div>
+          ) : items.length === 0 ? (
+            <Empty icon={Boxes} title="No crates or boxes have come back yet" text="When crates or boxes are returned in the “Received back” box of a challan, each return appears here to be checked." />
+          ) : rows.length === 0 ? (
+            <Empty icon={Boxes} title="No matches" text="Try a different search or filter." />
+          ) : (
+            <div className="table-wrap">
+              <table className="tbl compact jwo-returns">
+                <thead>
+                  <tr>
+                    <th>Returned</th>
+                    <th>Challan</th>
+                    <Conf g="party_names">
+                      <th>Party</th>
+                    </Conf>
+                    <th>Kind</th>
+                    <th className="r">Qty</th>
+                    <th>Status</th>
+                    <th className="r">Approved</th>
+                    <th className="r">Rejected</th>
+                    <th>Reason / checked by</th>
+                    <th className="act">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pg.rows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="nowrap">{fmtDate(r.returnedOn)}</td>
+                      <td className="mono nowrap">{r.challanNo || r.outNo}</td>
+                      <Conf g="party_names">
+                        <td className="strong">{r.vendor || '—'}</td>
+                      </Conf>
+                      <td>{kindName(r.kind)}</td>
+                      <td className="r num">{r.qty}</td>
+                      <td className="nowrap"><span className={RETURN_CHIP[r.status]}>{r.status === 'Pending' ? 'Waiting to be checked' : r.status}</span></td>
+                      <td className="r num">{r.status === 'Pending' ? <span className="muted">—</span> : r.approvedQty}</td>
+                      <td className="r num">{r.status === 'Pending' ? <span className="muted">—</span> : r.rejectedQty ? <b style={{ color: 'var(--crit)' }}>{r.rejectedQty}</b> : 0}</td>
+                      <td>
+                        {r.reason && <div>{r.reason}</div>}
+                        {r.decidedBy && <div className="sub">{r.decidedBy}{r.decidedAt ? ` · ${fmtDate(r.decidedAt)}` : ''}</div>}
+                      </td>
+                      <td className="r nowrap">
+                        <Write res="job_work_out">
+                          {r.status === 'Pending' ? (
+                            <button className="btn btn-primary btn-sm" onClick={() => setChecking(r)}>
+                              <CheckCircle2 size={14} /> Check
+                            </button>
+                          ) : (
+                            <button className="icon-btn" title="Undo this check" aria-label="Undo this check" onClick={() => void undo(r)}>
+                              <Undo2 size={16} />
+                            </button>
+                          )}
+                        </Write>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {pg.pager}
+            </div>
+          ))}
+
+        {view === 'party' &&
+          (balances.length === 0 ? (
+            <Empty icon={Boxes} title="No crates or boxes sent" text="Crates and boxes sent with a challan are tracked here, party by party." />
+          ) : (
+            <div className="table-wrap">
+              <table className="tbl compact">
+                <thead>
+                  <tr>
+                    <Conf g="party_names">
+                      <th>Party</th>
+                    </Conf>
+                    <th>Kind</th>
+                    <th className="r">Sent</th>
+                    <th className="r">Back</th>
+                    <th className="r">Approved</th>
+                    <th className="r">Rejected</th>
+                    <th className="r">Waiting to be checked</th>
+                    <th className="r">Still with them</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {balances.flatMap((b) =>
+                    (['crates', 'boxes'] as const)
+                      .filter((k) => b[k].sent > 0)
+                      .map((k, n) => (
+                        <tr key={`${b.vendor}|${k}`} className={b[k].withParty + b[k].waiting + b[k].rejected > 0 ? 'st-warn' : ''}>
+                          <Conf g="party_names">
+                            <td className="strong">{n === 0 ? b.vendor : ''}</td>
+                          </Conf>
+                          <td>{kindName(k)}</td>
+                          <td className="r num">{b[k].sent}</td>
+                          <td className="r num">{b[k].back}</td>
+                          <td className="r num">{b[k].approved}</td>
+                          <td className="r num">{b[k].rejected ? <b style={{ color: 'var(--crit)' }}>{b[k].rejected}</b> : 0}</td>
+                          <td className="r num">{b[k].waiting || 0}</td>
+                          <td className="r num">{b[k].withParty ? <b>{b[k].withParty}</b> : 0}</td>
+                        </tr>
+                      )),
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ))}
+      </div>
+
+      {checking && <CheckReturnModal r={checking} onClose={() => setChecking(null)} onDone={async () => { setChecking(null); await returns.reload(); }} />}
+    </>
+  );
+}
+
+/** check one return: how many are good, the rest are rejected with a reason */
+function CheckReturnModal({ r, onClose, onDone }: { r: ContainerReturn; onClose: () => void; onDone: () => void | Promise<void> }) {
+  const { toast } = useStore();
+  const [approved, setApproved] = useState(String(r.qty));
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const a = Number(approved);
+  const bad = approved.trim() === '' || !Number.isInteger(a) || a < 0 || a > r.qty;
+  const rej = bad ? 0 : r.qty - a;
+  const valid = !bad && (rej === 0 || reason.trim() !== '');
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await decideReturn(r.id, a, reason.trim(), currentUserName());
+      toast({ kind: rej ? 'info' : 'success', title: rej === r.qty ? 'Returned crates rejected' : rej ? 'Checked — some rejected' : 'Checked — all approved', message: `${r.challanNo || r.outNo} · ${a} approved${rej ? `, ${rej} rejected` : ''}` });
+      await onDone();
+    } catch (e) {
+      toast({ kind: 'error', title: 'Could not save the check', message: e instanceof Error ? e.message : String(e) });
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      dialog
+      open
+      onClose={onClose}
+      icon={CheckCircle2}
+      title={`Check returned ${kindName(r.kind)}`}
+      subtitle={`${r.challanNo || r.outNo} · ${r.qty} ${kindName(r.kind, r.qty)} came back on ${fmtDate(r.returnedOn)}${canSee('party_names') && r.vendor ? ` from ${r.vendor}` : ''}`}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" disabled={!valid || busy} onClick={() => void save()}>Save check</button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <Field label={`Approved (good) ${kindName(r.kind)}`} required hint={`Out of ${r.qty}`} error={bad ? `0 to ${r.qty}` : null}>
+          <NumInput value={approved} onChange={setApproved} suffix={kindName(r.kind)} autoFocus />
+        </Field>
+        <Field label="Rejected" hint="The rest — worked out for you">
+          <input className="input" readOnly value={bad ? '—' : String(rej)} />
+        </Field>
+        {rej > 0 && (
+          <Field label="Why rejected" required full hint="For example damaged, dirty, wrong size">
+            <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. 3 crates cracked" />
+          </Field>
+        )}
+      </div>
+      <div className="row-actions" style={{ marginTop: 10, display: 'flex', gap: 8 }}>
+        <button type="button" className="btn btn-sm btn-soft" onClick={() => setApproved(String(r.qty))}>Approve all {r.qty}</button>
+        <button type="button" className="btn btn-sm btn-soft" onClick={() => setApproved('0')}>Reject all {r.qty}</button>
+      </div>
     </Modal>
   );
 }

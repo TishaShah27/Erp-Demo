@@ -3,6 +3,7 @@
 // To add a new sheet, build a SheetSpec and call downloadFormSheet(); the header and footer come for free.
 import writeExcelFile from 'write-excel-file/browser';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { addNativeChart, type ChartData, type NativeChart } from './xlsxChart';
 import { isNative, safeFileName, saveFile } from '../native/native';
 
 /** Form number and revision printed on top of each sheet — change them here, in one place.
@@ -26,6 +27,7 @@ export const FORM_FORMATS = {
   routeCard: { formNo: 'F PD 03', revision: '00 / 01.10.25' },
   jobWorkIn: { formNo: 'F JW 01', revision: '00 / 01.10.25' },
   jobWorkOut: { formNo: 'F JW 02', revision: '00 / 01.10.25' },
+  htChart: { formNo: 'F HT 01', revision: '00 / 01.10.25' },
   hardnessReport: { formNo: 'F QC 03', revision: '00 / 01.10.25' },
   qcRecord: { formNo: 'F QC 02', revision: '00 / 01.10.25' },
   workInstruction: { formNo: 'F PD 04', revision: '00 / 01.10.25' },
@@ -56,6 +58,12 @@ export interface SheetSpec {
   widths: number[];
   blocks: SheetBlock[];
   notes?: string[];
+  /** 'po' = the PDF is drawn in the Purchase Order layout (logo, dark title card, boxed details, ruled table, signatures); the Excel sheet is the same */
+  layout?: 'po';
+  /** a native Excel chart bound to two columns of one table (the Heat Treatment chart report: Time vs Temperature), placed under the last row */
+  chart?: NativeChart;
+  /** pictures placed under the last row, left to right as given (the Heat Treatment chart report puts its chart here) */
+  images?: { content: Blob; width: number; height: number }[];
   /** the signed-in user */
   checkedBy: string;
   reviewedBy?: string;
@@ -129,7 +137,8 @@ export async function downloadFormSheet(spec: SheetSpec) {
   }
 
   // ---- tables
-  for (const b of spec.blocks) {
+  let chartAt: { first: number; last: number } | null = null;
+  for (const [bi, b] of spec.blocks.entries()) {
     const spans = b.spans ?? Array(b.headers.length).fill(1);
     const fill = (cells: Cell[], i: number) => [cells[0], ...blank(spans[i] - 1)];
     if (b.heading) rowAt(pad([txt(b.heading, { columnSpan: n, fontWeight: 'bold', backgroundColor: '#f1f5f9', ...LINE })]), 22);
@@ -137,6 +146,7 @@ export async function downloadFormSheet(spec: SheetSpec) {
       b.headers.flatMap((h, i) => fill([txt(h, { columnSpan: spans[i], fontWeight: 'bold', align: 'center', wrap: true, backgroundColor: '#e8eef5', ...LINE })], i)),
       30,
     );
+    if (spec.chart && bi === spec.chart.block) chartAt = { first: data.length + 1, last: data.length + b.rows.length };
     for (const r of b.rows) {
       rowAt(
         b.headers.flatMap((_, i) => {
@@ -157,11 +167,45 @@ export async function downloadFormSheet(spec: SheetSpec) {
   const file = writeExcelFile(data as never, {
     columns: spec.widths.map((width) => ({ width })),
     sheet: spec.sheet.slice(0, 31),
-    ...(img ? { images: [{ content: img.content, contentType: 'image/png', width: img.width, height: img.height, dpi: 96, anchor: { row: 1, column: 1 }, offsetX: 6, offsetY: 5 }] } : {}),
+    ...(img || spec.images?.length
+      ? {
+          images: [
+            ...(img ? [{ content: img.content, contentType: 'image/png', width: img.width, height: img.height, dpi: 96, anchor: { row: 1, column: 1 }, offsetX: 6, offsetY: 5 }] : []),
+            ...(spec.images ?? []).map((im) => ({ content: im.content, contentType: 'image/png', width: im.width, height: im.height, dpi: 96, anchor: { row: data.length + 2, column: 1 }, offsetX: 6, offsetY: 6 })),
+          ],
+        }
+      : {}),
   } as never);
   const name = safeFileName(spec.filename.endsWith('.xlsx') ? spec.filename : spec.filename + '.xlsx');
-  if (isNative()) await saveFile(name, await file.toBlob());
-  else await file.toFile(name);
+  let blob: Blob = await file.toBlob();
+  const c = spec.chart;
+  const rows = c ? spec.blocks[c.block]?.rows : undefined;
+  if (c && chartAt && rows?.length) {
+    const num = (v: SheetValue) => Number(v) || 0;
+    const chart: ChartData = {
+      ...c,
+      sheetName: spec.sheet.slice(0, 31),
+      firstRow: chartAt.first,
+      lastRow: chartAt.last,
+      xs: rows.map((r) => num(r.cells[c.xCol])),
+      ys: rows.map((r) => num(r.cells[c.yCol])),
+      columns: n,
+      atRow: data.length + 1,
+    };
+    blob = new Blob([addNativeChart(new Uint8Array(await blob.arrayBuffer()), chart) as BlobPart], { type: blob.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  if (isNative()) {
+    await saveFile(name, blob);
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 /** pieces shared with the other exporters that need a layout the standard form does not cover (e.g. the dimension report) */

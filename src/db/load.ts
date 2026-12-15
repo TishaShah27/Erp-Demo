@@ -94,8 +94,9 @@ export async function loadMasters(): Promise<Masters> {
   const mats = ((extra[1].data ?? []) as Row[]).map((r) => ({ material: str(r.material), family: str(r.family), grade: str(r.grade), density: num0(r.density), defaultOd: num0(r.default_od) }));
   applyMaterialMaster(mats);
   applyBarSizes((options.od_size ?? defaultsOf('od_size')).map(Number).filter((n) => n > 0));
-  const mapRows = (rows: Row[]): MasterRow[] => rows.map((r) => ({ id: num0(r.id), name: str(r.name), stage: r.stage ? str(r.stage) : undefined, designation: r.designation ? str(r.designation) : undefined, active: r.active !== false }));
-  const byStage = (s: string) => machines.filter((m) => m.stage === s && m.active !== false).map((m) => str(m.name));
+  const mapRows = (rows: Row[]): MasterRow[] => rows.map((r) => ({ id: num0(r.id), name: str(r.name), stage: r.stage ? str(r.stage) : undefined, machineNo: r.machine_no ? str(r.machine_no) : undefined, designation: r.designation ? str(r.designation) : undefined, active: r.active !== false }));
+  // a machine is offered as "Name - No." (Bench - 15); one without a number is just its name
+  const byStage = (s: string) => machines.filter((m) => m.stage === s && m.active !== false).map((m) => (str(m.machine_no) ? `${str(m.name)} - ${str(m.machine_no)}` : str(m.name)));
   return {
     suppliers: suppliers.filter((r) => r.active !== false).map((r) => str(r.name)),
     customers: customers.filter((r) => r.active !== false).map((r) => str(r.name)),

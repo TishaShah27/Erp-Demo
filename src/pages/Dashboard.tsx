@@ -29,6 +29,7 @@ import { useFollowups } from '../followups/useFollowups';
 import { BellRing, Cog, Cpu } from 'lucide-react';
 import { AnimatedNum } from '../components/motion';
 import { MetalPriceCard } from '../prices/MetalPriceCard';
+import { useReceipts } from '../jobwork/receipts';
 import { UtilityWidgets } from '../widgets/UtilityWidgets';
 import { PendingOrders } from '../widgets/PendingOrders';
 import { fmtKg, fmtNum, plural, timeAgo, todayISO } from '../components/format';
@@ -49,6 +50,7 @@ export function Dashboard({ navigate }: { navigate: (r: string) => void }) {
   const [showAll, setShowAll] = useState(false);
   const waiting = pendingSteps(state).length;
   const { due: followDue, loading: followLoading } = useFollowups();
+  const receipts = useReceipts();
 
   const d = useMemo(() => {
     const s = state;
@@ -160,6 +162,12 @@ export function Dashboard({ navigate }: { navigate: (r: string) => void }) {
         }
       />
 
+      {receipts.items.length > 0 && (
+        <button type="button" className="callout warn mb-lg" style={{ width: '100%', textAlign: 'left', cursor: 'pointer', marginTop: 0 }} onClick={() => navigate('job-work')}>
+          <BellRing size={16} />
+          <span><b>{receipts.items.length} receipt{receipts.items.length === 1 ? '' : 's'}</b> of customer material {receipts.items.length === 1 ? 'is' : 'are'} waiting for <b>Do Job Work</b> — open Job Work In to add {receipts.items.length === 1 ? 'it' : 'them'} to the workflow.</span>
+        </button>
+      )}
       <div className="kpis k5">
         <Kpi label="Raw Material Stock" value={d.rawQty} unit="PCS" hint={fmtKg(Math.round(d.rawKg * 10) / 10)} icon={Boxes} tone="blue" onClick={() => navigate('raw-inventory')} />
         <Kpi label="Active Production Jobs" value={d.active.length} unit="jobs" hint={`${fmtNum(d.active.reduce((t, j) => t + jobSummary(state, j.jobNo).currentQty, 0))} PCS in process · ${plural(state.jobs.length, 'job')} total`} icon={Factory} tone="violet" trend={waiting ? <span className="chip chip-high">{waiting} need action</span> : undefined} onClick={() => navigate('traceability')} />

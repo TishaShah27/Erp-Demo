@@ -153,6 +153,7 @@ export function JobWorkPage() {
                                 {w.receivedWeight ? <div className="sub">{w.receivedWeight} KG</div> : null}
                               </>
                             )}
+                            {(w.bags ?? 0) > 0 && <div className="sub">{w.bags} bag{w.bags === 1 ? '' : 's'}</div>}
                             {(w.scrapWeight ?? 0) > 0 && (
                               <div className="sub scrap-sub" title={(w.scrapBags ?? []).map((b) => `${b.heading}: ${b.weight} KG`).join('\n')}>
                                 Scrap {w.scrapWeight} KG · {w.scrapBags?.length ?? 0} bag{w.scrapBags?.length === 1 ? '' : 's'}
