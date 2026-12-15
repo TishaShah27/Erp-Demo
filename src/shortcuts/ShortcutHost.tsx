@@ -74,6 +74,50 @@ export function ShortcutHost() {
         return; // the window that is open handles its own keys
       }
 
+      // ---- Esc: back. A pop-up closes itself; then a typed-in box lets go, a form page goes Back, and a list page returns to the side menu
+      if (key === 'Escape' && !mod && !e.altKey) {
+        if (document.querySelector('.overlay, .drawer, [role="dialog"], .fmenu-pop, .doc-menu')) return; // those handle Esc themselves
+        const here = document.activeElement as HTMLElement | null;
+        if (here?.closest('.sidebar')) return; // the side menu sends Esc back to the page itself
+        if (isTyping(e.target)) {
+          (e.target as HTMLElement).blur();
+          e.preventDefault();
+          return;
+        }
+        const back = [...document.querySelectorAll<HTMLButtonElement>('main.content .page-head button')].find((b) => b.offsetParent !== null && !b.disabled && /^\s*back\b/i.test(b.textContent ?? ''));
+        if (back) {
+          e.preventDefault();
+          back.click();
+          return;
+        }
+        const menu = document.querySelector<HTMLElement>('.sidebar .nav-item.active') ?? document.querySelector<HTMLElement>('.sidebar .nav-head');
+        if (menu && menu.offsetParent !== null) {
+          e.preventDefault();
+          menu.focus();
+        } else {
+          // the side menu is out of sight (a small screen): open it
+          window.dispatchEvent(new Event(TOGGLE_SIDEBAR));
+        }
+        return;
+      }
+
+      // ---- ← → switch the tabs of the page (when nothing in particular has the focus; once a tab has it, the tabs handle the arrows)
+      if ((key === 'ArrowLeft' || key === 'ArrowRight') && !mod && !e.altKey && !e.shiftKey && !isTyping(e.target) && !blockedByOverlay()) {
+        const here = document.activeElement as HTMLElement | null;
+        if (!here || here === document.body || here.matches('main.content')) {
+          const tabs = [...document.querySelectorAll<HTMLElement>('main.content [role="tablist"]')].find((l) => l.offsetParent !== null);
+          const list = tabs ? [...tabs.querySelectorAll<HTMLElement>('[role="tab"]')] : [];
+          const at = list.findIndex((x) => x.getAttribute('aria-selected') === 'true');
+          const n = at + (key === 'ArrowRight' ? 1 : -1);
+          if (list.length > 1 && list[n]) {
+            e.preventDefault();
+            list[n].click();
+            window.setTimeout(() => tabs?.querySelectorAll<HTMLElement>('[role="tab"]')[n]?.focus(), 0);
+          }
+          return;
+        }
+      }
+
       // ---- side menu
       if (mod && !e.altKey && key === '\\') {
         e.preventDefault();

@@ -1,11 +1,9 @@
 import * as api from '../db/api';
 import { useMemo, useState } from 'react';
 import { Eye, Handshake, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
-import { Conf, Write, canSee, searchable, useAccess } from '../auth/access';
+import { Conf, Write, canSee, currentUserName, searchable, useAccess } from '../auth/access';
 import { useStore } from '../store/StoreContext';
-import { withDocNo } from '../db/client';
 import { CustomerSelect } from '../masters/CustomerSelect';
-import { DocNoField, useDocNo } from '../components/DocNoField';
 import { STAGE_LABEL } from '../store/engine';
 import { MATERIAL_FAMILIES, findMaterial, pieceWeightKg } from '../store/materials';
 import { jobWorkDeleteReason } from '../store/deletable';
@@ -25,6 +23,7 @@ import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
 import { usePaged } from '../components/Pager';
 import { HT_JOB_WORK_PRODUCT } from '../jobwork/htItem';
+import { RECEIPTS_CHANGED, deleteReceipt, useReceipts, type WorkReceipt } from '../jobwork/receipts';
 import { ScrapBagsEditor, sameScrap, scrapCheck, scrapRowsOf, type ScrapRow } from '../jobwork/ScrapBags';
 
 type Proc = JobWork['processes'];
@@ -69,6 +68,7 @@ export function JobWorkPage() {
       <div style={{ marginBottom: 16 }}>
         <Tabs value={tab} onChange={setTab} items={ta.only([{ value: 'batches', label: 'Job Work In', count: list.length }, { value: 'party', label: 'Party Inventory' }, { value: 'report', label: 'Job Card Report' }])} />
       </div>
+      {tab === 'batches' && <WaitingReceipts />}
       {tab === 'report' ? (
         <JobCardReport />
       ) : tab === 'party' ? (
@@ -92,7 +92,7 @@ export function JobWorkPage() {
               <Empty icon={Handshake} title="No matches" text="Try a different search or filter." />
             ) : (
               <div className="table-wrap">
-                <table className="tbl">
+                <table className="tbl compact jw-list">
                   <thead>
                     <tr>
                       <th>Job No.</th>
@@ -122,17 +122,17 @@ export function JobWorkPage() {
                             <JobLink jobNo={w.jobNo} />
                           </td>
                           <Conf g="party_names">
-                            <td className="strong">{job?.customer || '—'}</td>
+                            <td className="strong jw-cust">{job?.customer || '—'}</td>
                           </Conf>
                           <td>
                             <div className="mono">{w.challanNo || '—'}</div>
                             <div className="sub">{w.challanDate ? fmtDate(w.challanDate) : ''}</div>
                           </td>
-                          <td>
+                          <td className="jw-item">
                             {lineText(w) ? (
                               <>
-                                <div className="strong">{lineText(w)}</div>
-                                <div className="sub">→ {p?.name ?? '—'}{w.receiptNo && w.receiptNo !== w.jobNo ? ` · receipt ${w.receiptNo}` : ''}</div>
+                                <div className="strong" title={lineText(w)}>{lineText(w)}</div>
+                                <div className="sub" title={`${p?.name ?? ''}${w.receiptNo && w.receiptNo !== w.jobNo ? ` · receipt ${w.receiptNo}` : ''}`}>→ {p?.name ?? '—'}{w.receiptNo && w.receiptNo !== w.jobNo ? ` · receipt ${w.receiptNo}` : ''}</div>
                               </>
                             ) : (
                               <>
@@ -159,7 +159,7 @@ export function JobWorkPage() {
                               </div>
                             )}
                           </td>
-                          <td>
+                          <td className="jw-work">
                             <div>{processText(w)}</div>
                             {!w.qcRequired && <div className="sub">No QC</div>}
                           </td>
@@ -343,23 +343,24 @@ interface LineIn { item: string; material: string; size: string; productId: stri
 const blankLine = (): LineIn => ({ item: 'Round Bar', material: '', size: '', productId: '', auto: true, qty: '', weight: '', bags: '' });
 
 /**
- * Receive a customer's material for job work: one receipt (challan) with one or more lines — e.g. 70 mm Round Bar 100 KG and
+ * DO JOB WORK on a waiting receipt (Job Work In → "Do Job Work"): all the questions about the work — which processes, whose material, QC, due date, charges, and per line what it
+ * is made into — are asked here, and the job cards are made. (Receiving only records the customer, the challan and the items: see JobWorkForm.)
+ * One receipt (challan) with one or more lines — e.g. 70 mm Round Bar 100 KG and
  * 25 mm Round Bar 150 KG. Each line becomes its own job card; the processes, material source, QC, due date and charges are the
  * same for the whole receipt. The customer's material is tracked in Job Work → Party Inventory, never in our Raw Material Inventory.
  */
-export function JobWorkForm({ onClose }: { onClose: () => void }) {
+function DoJobWorkForm({ onClose, receipt }: { onClose: () => void; receipt: WorkReceipt }) {
   const { state, run, busy } = useStore();
   const { can } = useAccess();
-  const [f, setF] = useState({ customer: '', challanNo: '', challanDate: todayISO(), dueDate: '' });
-  const [lines, setLines] = useState<LineIn[]>([blankLine()]);
-  const [proc, setProc] = useState<Proc>({ cutting: false, forging: false, trimming: false, heatTreatment: true });
-  const [source, setSource] = useState<'customer' | 'own'>('customer');
-  const [qcRequired, setQcRequired] = useState(true);
-  const [basis, setBasis] = useState<JobWork['chargeBasis']>('none');
-  const [rate, setRate] = useState('');
-  const [pRates, setPRates] = useState<Record<string, string>>({});
-  const [scrap, setScrap] = useState<ScrapRow[]>([]);
-  const doc = useDocNo('job', true);
+  const h0 = (receipt?.header ?? {}) as Record<string, any>;
+  const [f, setF] = useState({ customer: receipt ? String(h0.customer ?? '') : '', challanNo: receipt ? String(h0.challan_no ?? '') : '', challanDate: String(h0.challan_date ?? '') || todayISO(), dueDate: String(h0.due_date ?? '') });
+  const [lines, setLines] = useState<LineIn[]>(receipt ? receipt.lines.map((l: Record<string, any>) => ({ item: String(l.item_name ?? ''), material: String(l.material ?? ''), size: l.size_mm != null ? String(l.size_mm) : '', productId: String(l.product_id ?? ''), auto: false, qty: l.received_qty != null ? String(l.received_qty) : '', weight: l.received_weight != null ? String(l.received_weight) : '', bags: l.bags != null ? String(l.bags) : '' })) : [blankLine()]);
+  const [proc, setProc] = useState<Proc>(receipt ? { cutting: !!h0.processes?.cutting, forging: !!h0.processes?.forging, trimming: !!h0.processes?.trimming, heatTreatment: !!h0.processes?.heatTreatment } : { cutting: false, forging: false, trimming: false, heatTreatment: true });
+  const [source, setSource] = useState<'customer' | 'own'>(h0.material_source === 'own' ? 'own' : 'customer');
+  const [qcRequired, setQcRequired] = useState(h0.qc_required === undefined ? true : !!h0.qc_required);
+  const [basis, setBasis] = useState<JobWork['chargeBasis']>((['piece', 'kg', 'process'].includes(String(h0.charge_basis)) ? h0.charge_basis : 'none') as JobWork['chargeBasis']);
+  const [rate, setRate] = useState(h0.rate != null ? String(h0.rate) : '');
+  const [pRates, setPRates] = useState<Record<string, string>>(Object.fromEntries(Object.entries((h0.process_rates ?? {}) as Record<string, number>).map(([k, v]) => [k, String(v)])));
   const st = useStock();
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const anyProcess = proc.cutting || proc.forging || proc.trimming || proc.heatTreatment;
@@ -392,13 +393,6 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
         return n;
       }),
     );
-  // a new customer: a product picked for the previous one is dropped (it is not this customer's), the material / size match runs again
-  const pickCustomer = (name: string) => {
-    set('customer', name);
-    const key = name.trim().toLowerCase();
-    const list = key ? state.products.filter((p) => (p.defaultCustomer || '').trim().toLowerCase() === key) : state.products;
-    setLines((ls) => ls.map((l) => (list.some((p) => p.id === l.productId) ? l : { ...l, productId: matchProduct(l.material, l.size, list), auto: true })));
-  };
   // pieces a weight makes, by the product's cut weight (Ø × cutting length × density) — the hint for a blank QTY
   const estPcs = (l: LineIn) => {
     const p = state.products.find((x) => x.id === l.productId);
@@ -427,16 +421,9 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
   const errs = lines.map(lineErr);
   const totalBags = lines.reduce((t, l) => t + (Number(l.bags) || 0), 0);
   const totalQty = htOnly ? totalBags : lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
-  const blankQty = !htOnly && lines.some((l) => l.qty.trim() === '');
   const totalKg = Math.round(lines.reduce((t, l) => t + (Number(l.weight) || 0), 0) * 1000) / 1000;
-  const scrapChk = scrapCheck(scrap);
-  const lineLabel = (l: LineIn) => [l.item.trim() || 'Item', l.material.trim(), Number(l.size) > 0 ? `${l.size} mm` : ''].filter(Boolean).join(' · ');
-  // a line removed: scrap bags of it go to the first line, those of later lines keep pointing at the same item
-  const removeLine = (i: number) => {
-    setLines((ls) => ls.filter((_, k) => k !== i));
-    setScrap((rs) => rs.map((r) => ({ ...r, line: (r.line ?? 0) === i ? 0 : (r.line ?? 0) > i ? (r.line ?? 0) - 1 : r.line })));
-  };
-  const valid = lines.length > 0 && errs.every((e) => !e) && anyProcess && (!can('party_names') || f.customer.trim() !== '') && scrapChk.ok;
+  const removeLine = (i: number) => setLines((ls) => ls.filter((_, k) => k !== i));
+  const valid = lines.length > 0 && errs.every((e) => !e) && anyProcess && (!can('party_names') || f.customer.trim() !== '');
   // material names already known: Material Master families and materials, and what earlier receipts used
   const materialHints = useMemo(() => [...new Set([...MATERIAL_FAMILIES, ...state.jobWork.map((w) => w.material ?? '')].filter(Boolean))].sort(), [state.jobWork]);
 
@@ -458,24 +445,18 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
     const body: api.JobWorkLine[] = htOnly
       ? lines.map((l) => ({ itemName: l.item, material: '', productId: HT_JOB_WORK_PRODUCT, receivedQty: Number(l.bags), receivedWeight: Number(l.weight), bags: Number(l.bags) }))
       : lines.map((l) => ({ itemName: l.item, material: l.material, sizeMm: Number(l.size) > 0 ? Number(l.size) : undefined, productId: l.productId, receivedQty: l.qty.trim() === '' ? undefined : Number(l.qty), receivedWeight: Number(l.weight) > 0 ? Number(l.weight) : undefined }));
-    // a typed job number only makes sense for a one-line receipt; several lines are numbered automatically
-    const custom = lines.length === 1 ? doc.custom : undefined;
-    const ok = await withDocNo(custom, () =>
-      run(
-        async (ts) => {
-          const jobs = await api.receiveJobWork(header, body, ts);
-          // scrap bags go on the job card of their line (the job numbers come back in line order)
-          for (let k = 0; k < lines.length; k++) {
-            const bags = scrapChk.payload(k);
-            if (bags.length && jobs?.[k]) await api.saveJobWorkScrap(jobs[k], bags, ts);
-          }
-        },
-        {
-          title: 'Material received',
-          message: `${lines.length} line${lines.length === 1 ? '' : 's'} · ${totalKg} KG${totalQty ? (htOnly ? ` · ${fmtNum(totalQty)} bag${totalQty === 1 ? '' : 's'}` : ` · ${fmtNum(totalQty)} PCS`) : ''}${blankQty ? ' (pieces counted at Cutting)' : ''} — ${lines.length === 1 ? 'a job card was' : `${lines.length} job cards were`} created at ${first?.label}.${scrapChk.used.length ? ` Scrap ${scrapChk.total.toFixed(3)} KG recorded.` : ''}`,
-        },
-      ),
+    let jobs: string[] = [];
+    const ok = await run(
+      async () => {
+        jobs = await api.releaseJobWorkReceipt(receipt.id, header, body, currentUserName());
+      },
+      {
+        title: 'Job work started',
+        message: `${receipt.receiptNo} · ${lines.length} line${lines.length === 1 ? '' : 's'} · ${totalKg} KG${totalQty ? (htOnly ? ` · ${fmtNum(totalQty)} bag${totalQty === 1 ? '' : 's'}` : ` · ${fmtNum(totalQty)} PCS`) : ''} — job card${lines.length === 1 ? '' : 's'} created.`,
+      },
     );
+    void jobs;
+    if (ok) window.dispatchEvent(new Event(RECEIPTS_CHANGED));
     if (ok) onClose();
   };
   return (
@@ -484,39 +465,39 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       size="lg"
       icon={Handshake}
-      title="Receive Material for Job Work"
+      title={`Do Job Work — ${receipt.receiptNo}`}
+      subtitle="Say what work is to be done. The job cards are made when you save."
       footer={
         <>
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
           <button className="btn btn-primary" disabled={!valid || busy} onClick={submit}>
-            <Handshake size={15} /> Receive {lines.length > 1 ? `${lines.length} Items` : 'Material'}
+            <Handshake size={15} /> Do Job Work
           </button>
         </>
       }
     >
-      <div className="section-label">Receipt</div>
-      <div className="form-grid three">
-        {lines.length === 1 ? (
-          <DocNoField label="Job Card No." no={doc.no} setNo={doc.setNo} />
-        ) : (
-          <Field label="Job Card No." hint="One job card per line, numbered automatically">
-            <input className="input" readOnly value={`${lines.length} job cards`} />
-          </Field>
-        )}
-        <Field label="Customer" required={can('party_names')}>
-          <CustomerSelect value={f.customer} onChange={pickCustomer} required={can('party_names')} />
-        </Field>
-        <Field label="Customer Challan No.">
-          <input className="input" value={f.challanNo} onChange={(e) => set('challanNo', e.target.value)} placeholder="Their delivery challan" />
-        </Field>
-        <Field label="Challan Date">
-          <input className="input" type="date" max={todayISO()} value={f.challanDate} onChange={(e) => set('challanDate', e.target.value)} />
-        </Field>
+      <div className="callout info" style={{ marginBottom: 14 }}>
+        <Handshake size={16} />
+        <div>
+          Receipt <b>{receipt.receiptNo}</b>
+          {can('party_names') && f.customer ? <> · {f.customer}</> : null}
+          {f.challanNo ? <> · challan {f.challanNo}</> : null} · {lines.length} item{lines.length === 1 ? '' : 's'} · {totalKg} KG. Choose the work to be done, then the questions for it appear.
+        </div>
       </div>
 
-      <div className="section-label">Items received</div>
+      <div className="section-label">Work to be done</div>
+      <div className="check-row">
+        {PROCESSES.map((x) => (
+          <label key={x.key} className={`check ${proc[x.key] ? 'on' : ''}`}>
+            <input type="checkbox" checked={proc[x.key]} onChange={(e) => setProc((p) => ({ ...p, [x.key]: e.target.checked }))} />
+            {x.label}
+          </label>
+        ))}
+      </div>
+
+      {anyProcess && <div className="section-label">Items</div>}
       {!htOnly && custKey && productsFor.length === 0 && (
         <div className="callout warn" style={{ marginBottom: 10 }}>
           No product in Product Master has <b>{f.customer}</b> as its Default Customer, so there is nothing to make it into. Set the Default Customer on the product first.
@@ -540,7 +521,7 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
       </datalist>
       {htOnly ? (
         <div className="table-wrap">
-          <table className="tbl form-tbl">
+          <table className="tbl form-tbl jw-simple">
             <thead>
               <tr>
                 <th style={{ width: 34 }}>#</th>
@@ -555,11 +536,11 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
                 <tr key={i}>
                   <td className="center muted">{i + 1}</td>
                   <td>
-                    <input list="jw-items" value={l.item} onChange={(e) => setLine(i, { item: e.target.value })} placeholder="e.g. Brass Bush" />
+                    <input className="input" list="jw-items" value={l.item} onChange={(e) => setLine(i, { item: e.target.value })} placeholder="e.g. Brass Bush" />
                     {errs[i] && <div className="text-xs" style={{ color: 'var(--crit)', marginTop: 4 }}>{errs[i]}</div>}
                   </td>
-                  <td><input type="number" min="0" step="any" className="right" value={l.weight} onChange={(e) => setLine(i, { weight: e.target.value })} /></td>
-                  <td><input type="number" min="1" step="1" className="right" value={l.bags} onChange={(e) => setLine(i, { bags: e.target.value })} /></td>
+                  <td><input className="input num" type="number" min="0" step="any" value={l.weight} onChange={(e) => setLine(i, { weight: e.target.value })} /></td>
+                  <td><input className="input num" type="number" min="1" step="1" value={l.bags} onChange={(e) => setLine(i, { bags: e.target.value })} /></td>
                   <td className="center">
                     <button type="button" className="icon-btn danger" title="Remove this line" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => removeLine(i)}>
                       <Trash2 size={15} />
@@ -655,21 +636,8 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
         </>
       )}
 
-      <div className="section-label">Scrap / Rejection Return Details</div>
-      <div className="text-xs muted" style={{ marginBottom: 8 }}>Optional — usually filled in later from Edit, when the scrap is weighed for return to the customer.</div>
-      <ScrapBagsEditor rows={scrap} onChange={setScrap} lines={lines.map(lineLabel)} received={totalKg || undefined} />
-
-      <div className="section-label">Work to be done</div>
-      <div className="check-row">
-        {PROCESSES.map((x) => (
-          <label key={x.key} className={`check ${proc[x.key] ? 'on' : ''}`}>
-            <input type="checkbox" checked={proc[x.key]} onChange={(e) => setProc((p) => ({ ...p, [x.key]: e.target.checked }))} />
-            {x.label}
-          </label>
-        ))}
-      </div>
-      <div className="form-grid three" style={{ marginTop: 16 }}>
-        <Field label="Material" hint={src === 'own' ? (proc.cutting ? 'Our raw bar — issued oldest-first when Cutting starts' : "Our parts — taken from the product's stock in Product Master") : "The customer's — kept in Party Inventory, never in our stock"}>
+      <div className="form-grid three jw-start-grid" style={{ marginTop: 16 }}>
+        <Field label="Material" hint={src === 'own' ? (proc.cutting ? 'Our raw bar — issued oldest-first when Cutting starts' : "Our parts — taken from the product's stock in Product Master") : "Kept in Party Inventory"}>
           <select value={src} onChange={(e) => setSource(e.target.value as 'customer' | 'own')} disabled={htOnly}>
             <option value="customer">Customer's material</option>
             {!htOnly && <option value="own">Our material</option>}
@@ -715,11 +683,247 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
         <div className="callout info" style={{ marginTop: 16 }}>
           <Handshake size={16} />
           <div>
-            Creates {lines.length === 1 ? 'a job card' : <b>{lines.length} job cards</b>} ({fmtNum(totalQty)} PCS{totalKg ? `, ${totalKg} KG` : ''}) that start at <b>{first.label}</b>
+            When added to the workflow it creates {lines.length === 1 ? 'a job card' : <b>{lines.length} job cards</b>} ({fmtNum(totalQty)} PCS{totalKg ? `, ${totalKg} KG` : ''}) that start at <b>{first.label}</b>
             {PROCESSES.some((x) => !proc[x.key]) ? ` — ${PROCESSES.filter((x) => !proc[x.key]).map((x) => x.label).join(', ')} are skipped` : ''}.
           </div>
         </div>
       )}
+    </Modal>
+  );
+}
+
+
+// ======================================================= waiting for the workflow ===
+
+/**
+ * Receipts that have been recorded but are not in the workflow yet. "Add to workflow" makes the job cards — from that moment the material is in
+ * Cutting / Forging / Trimming / Heat Treatment. Until then it appears nowhere else (no job card, no stage list, no Dashboard count).
+ */
+function WaitingReceipts() {
+  const rc = useReceipts();
+  const { run } = useStore();
+  const [doing, setDoing] = useState<WorkReceipt | null>(null);
+  const [editing, setEditing] = useState<WorkReceipt | null>(null);
+  const [deleting, setDeleting] = useState<WorkReceipt | null>(null);
+  const pg = usePaged(rc.items, rc.items.length);
+  if (rc.items.length === 0 && !rc.error) return null;
+
+  const done = () => window.dispatchEvent(new Event(RECEIPTS_CHANGED));
+  const kg = (r: WorkReceipt) => Math.round(r.lines.reduce((t, l) => t + (Number(l.received_weight) || 0), 0) * 1000) / 1000;
+  const bags = (r: WorkReceipt) => r.lines.reduce((t, l) => t + (Number(l.bags) || 0), 0);
+  const pcs = (r: WorkReceipt) => r.lines.reduce((t, l) => t + (Number(l.received_qty) || 0), 0);
+
+  return (
+    <div className="card" style={{ marginBottom: 16, borderColor: 'var(--warn-bd, #f59e0b)' }}>
+      <div className="card-head">
+        <h3>
+          Received — waiting for Do Job Work <span className="chip chip-wait">{rc.items.length}</span>
+        </h3>
+        <span className="sub">These are recorded but not started. Click “Do Job Work” when the work should begin — it then asks what work is to be done.</span>
+      </div>
+      {rc.error && <div className="callout warn" style={{ margin: '0 20px 12px' }}>{rc.error}</div>}
+      {rc.items.length > 0 && (
+        <div className="table-wrap">
+          <table className="tbl compact">
+            <thead>
+              <tr>
+                <th>Receipt</th>
+                <Conf g="party_names">
+                  <th>Customer</th>
+                </Conf>
+                <th>Challan</th>
+                <th>Items</th>
+                <th className="r">Received</th>
+                <th className="act">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pg.rows.map((r) => {
+                return (
+                  <tr key={r.id}>
+                    <td className="nowrap">
+                      <div className="mono strong">{r.receiptNo}</div>
+                      <div className="sub">{fmtDate(r.createdAt)}</div>
+                    </td>
+                    <Conf g="party_names">
+                      <td className="strong">{r.customer || '—'}</td>
+                    </Conf>
+                    <td className="mono">{r.challanNo || '—'}</td>
+                    <td>
+                      <div className="strong">{String(r.lines[0]?.item_name ?? '')}{r.lines.length > 1 && <span className="muted"> + {r.lines.length - 1} more</span>}</div>
+                    </td>
+                    <td className="r num nowrap">
+                      {kg(r)} KG
+                      {bags(r) > 0 ? <div className="sub">{bags(r)} bag{bags(r) === 1 ? '' : 's'}</div> : pcs(r) > 0 ? <div className="sub">{fmtNum(pcs(r))} PCS</div> : null}
+                    </td>
+                    <td className="r nowrap">
+                      <Write res="job_work">
+                        <div className="icon-actions">
+                          <button className="btn btn-primary btn-sm" onClick={() => setDoing(r)}>
+                            <Handshake size={14} /> Do Job Work
+                          </button>
+                          <button className="icon-btn" title="Change this receipt" aria-label={`Change ${r.receiptNo}`} onClick={() => setEditing(r)}>
+                            <Pencil size={16} />
+                          </button>
+                          <button className="icon-btn danger" title="Delete this receipt" aria-label={`Delete ${r.receiptNo}`} onClick={() => setDeleting(r)}>
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </Write>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {pg.pager}
+        </div>
+      )}
+
+      {editing && <JobWorkForm receipt={editing} onClose={() => setEditing(null)} />}
+      {doing && <DoJobWorkForm receipt={doing} onClose={() => setDoing(null)} />}
+      <Confirm
+        open={!!deleting}
+        title="Delete receipt"
+        tone="danger"
+        confirmLabel="Delete"
+        message={deleting ? <>Delete receipt <b>{deleting.receiptNo}</b>? It has not been added to the workflow, so no job card is affected.</> : null}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => {
+          const r = deleting!;
+          setDeleting(null);
+          void run(() => deleteReceipt(r.id), { title: 'Receipt deleted', message: r.receiptNo }).then(() => done());
+        }}
+      />
+    </div>
+  );
+}
+
+
+// =================================================================== receive ===
+interface RecvLine { item: string; weight: string; bags: string }
+/**
+ * Job Work In → Receive Parts: only what came in — the customer, their challan, and for each item its name, weight and bags. It is recorded as a
+ * WAITING receipt. Which work is to be done (processes, whose material, QC, due date, charges, what each item is made into) is asked later, when
+ * someone clicks "Do Job Work" on the receipt (DoJobWorkForm). Also used to change a waiting receipt.
+ */
+export function JobWorkForm({ onClose, receipt }: { onClose: () => void; receipt?: WorkReceipt }) {
+  const { run, busy } = useStore();
+  const { can } = useAccess();
+  const h0 = (receipt?.header ?? {}) as Record<string, any>;
+  const [customer, setCustomer] = useState(receipt ? String(h0.customer ?? '') : '');
+  const [challanNo, setChallanNo] = useState(receipt ? String(h0.challan_no ?? '') : '');
+  const [challanDate, setChallanDate] = useState(String(h0.challan_date ?? '') || todayISO());
+  const [lines, setLines] = useState<RecvLine[]>(
+    receipt ? receipt.lines.map((l: Record<string, any>) => ({ item: String(l.item_name ?? ''), weight: l.received_weight != null ? String(l.received_weight) : '', bags: l.bags != null ? String(l.bags) : '' })) : [{ item: '', weight: '', bags: '' }],
+  );
+  const setLine = (i: number, patch: Partial<RecvLine>) => setLines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  const err = (l: RecvLine) =>
+    !l.item.trim() ? 'Enter the item' : !(Number(l.weight) > 0) ? 'Enter the weight in KG' : l.bags.trim() !== '' && !(Number.isInteger(Number(l.bags)) && Number(l.bags) >= 1) ? 'Bags: a whole number' : null;
+  const errs = lines.map((l) => (l.item || l.weight || l.bags ? err(l) : null));
+  const totalKg = Math.round(lines.reduce((t, l) => t + (Number(l.weight) || 0), 0) * 1000) / 1000;
+  const totalBags = lines.reduce((t, l) => t + (Number(l.bags) || 0), 0);
+  const valid = lines.length > 0 && lines.every((l) => !err(l)) && (!can('party_names') || customer.trim() !== '');
+
+  const submit = async () => {
+    const header = { customer, challanNo, challanDate, materialSource: 'customer' as const, processes: { cutting: false, forging: false, trimming: false, heatTreatment: false }, qcRequired: true, chargeBasis: 'none' as const, dueDate: '' };
+    const body: api.JobWorkLine[] = lines.map((l) => ({ itemName: l.item, material: '', productId: '', receivedWeight: Number(l.weight), bags: l.bags.trim() === '' ? undefined : Number(l.bags) }));
+    const ok = await run(
+      async () => {
+        await api.saveJobWorkReceipt(receipt?.id ?? null, header, body, currentUserName());
+      },
+      { title: receipt ? 'Receipt updated' : 'Receipt saved', message: `${lines.length} item${lines.length === 1 ? '' : 's'} · ${totalKg} KG${totalBags ? ` · ${fmtNum(totalBags)} bag${totalBags === 1 ? '' : 's'}` : ''} — click Do Job Work on it when the work should begin.` },
+    );
+    if (ok) {
+      window.dispatchEvent(new Event(RECEIPTS_CHANGED));
+      onClose();
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      icon={Handshake}
+      title={receipt ? `Change receipt ${receipt.receiptNo}` : 'Receive Parts for Job Work'}
+      subtitle="Only what came in. The work to be done is asked later, with Do Job Work."
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={!valid || busy} onClick={() => void submit()}>
+            <Handshake size={15} /> {receipt ? 'Save changes' : 'Save receipt'}
+          </button>
+        </>
+      }
+    >
+      <div className="section-label">Receipt</div>
+      <div className="form-grid three">
+        <Field label="Receipt No." hint="Numbered automatically when saved">
+          <input className="input mono" readOnly value={receipt?.receiptNo ?? 'JWR-… (on save)'} />
+        </Field>
+        <Field label="Customer" required={can('party_names')}>
+          <CustomerSelect value={customer} onChange={setCustomer} required={can('party_names')} />
+        </Field>
+        <Field label="Customer Challan No.">
+          <input className="input" value={challanNo} onChange={(e) => setChallanNo(e.target.value)} placeholder="Their delivery challan" />
+        </Field>
+        <Field label="Challan Date">
+          <input className="input" type="date" max={todayISO()} value={challanDate} onChange={(e) => setChallanDate(e.target.value)} />
+        </Field>
+      </div>
+
+      <div className="section-label">Items received</div>
+      <datalist id="jw-items-recv">
+        {['Round Bar', 'Hex Bar', 'Square Bar', 'Flat Bar', 'Billet', 'Forged Parts', 'Machined Parts'].map((x) => (
+          <option key={x} value={x} />
+        ))}
+      </datalist>
+      <div className="table-wrap">
+        <table className="tbl form-tbl jw-simple">
+          <thead>
+            <tr>
+              <th style={{ width: 34 }}>#</th>
+              <th style={{ minWidth: 220 }}>Item name *</th>
+              <th style={{ width: 150 }} className="r">Weight (KG) *</th>
+              <th style={{ width: 130 }} className="r">Bags</th>
+              <th style={{ width: 40 }} />
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((l, i) => (
+              <tr key={i}>
+                <td className="center muted">{i + 1}</td>
+                <td>
+                  <input className="input" list="jw-items-recv" value={l.item} onChange={(e) => setLine(i, { item: e.target.value })} placeholder="e.g. Brass Bush" />
+                  {errs[i] && <div className="text-xs" style={{ color: 'var(--crit)', marginTop: 4 }}>{errs[i]}</div>}
+                </td>
+                <td><input className="input num" type="number" min="0" step="any" value={l.weight} onChange={(e) => setLine(i, { weight: e.target.value })} /></td>
+                <td><input className="input num" type="number" min="1" step="1" value={l.bags} onChange={(e) => setLine(i, { bags: e.target.value })} placeholder="optional" /></td>
+                <td className="center">
+                  <button type="button" className="icon-btn danger" title="Remove this line" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, k) => k !== i))}>
+                    <Trash2 size={15} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colSpan={2}>
+                <button type="button" className="btn btn-sm btn-subtle" onClick={() => setLines((ls) => [...ls, { item: '', weight: '', bags: '' }])}>
+                  <Plus size={14} /> Add Item
+                </button>
+              </td>
+              <td className="r num strong">{totalKg ? `${totalKg} KG` : '—'}</td>
+              <td className="r num strong">{totalBags ? fmtNum(totalBags) : '—'}</td>
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </Modal>
   );
 }

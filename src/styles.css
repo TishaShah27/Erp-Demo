@@ -1942,3 +1942,24 @@ label.btn.disabled { opacity: .55; pointer-events: none; }
 .doc-menu { position: fixed; z-index: 300; width: 224px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); }
 .doc-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
 .doc-menu-item:hover, .doc-menu-item:focus-visible { background: var(--surface-3); outline: 0; }
+
+/* Job Work In list: one line per piece of information, so a receipt does not take half a screen */
+.jw-list td { vertical-align: middle; }
+.jw-list .jw-item { min-width: 260px; max-width: 340px; }
+.jw-list .jw-item > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jw-list .jw-cust { min-width: 190px; max-width: 240px; }
+.jw-list .jw-work { white-space: nowrap; }
+
+/* the small receipt tables: the same height in every cell, aligned to the top, so an error under the item name does not push the others down */
+.jw-simple td { vertical-align: top; }
+.jw-simple .input { width: 100%; }
+.jw-simple .input.num { text-align: right; }
+.jw-simple td.center { padding-top: 16px; }
+/* Do Job Work: the three questions side by side keep the same top line */
+.jw-start-grid { align-items: start; }
+.jw-start-grid .check { min-height: 44px; display: flex; align-items: center; }
+
+/* keyboard use: the side menu and the page can hold the focus */
+main.content:focus { outline: none; }
+.sidebar .nav-item:focus-visible, .sidebar .nav-head:focus-visible { outline: 2px solid #1f8a82; outline-offset: -2px; border-radius: 10px; }
+.tabs .tab:focus-visible { outline: 2px solid #1f8a82; outline-offset: 2px; }

@@ -437,6 +437,44 @@ export const receiveJobWork = (h: Omit<JobWorkInput, 'productId' | 'receivedQty'
     p_lines: lines.map((l) => ({ item_name: l.itemName.trim(), material: l.material.trim(), size_mm: l.sizeMm ?? null, product_id: l.productId, received_qty: l.receivedQty ?? null, received_weight: l.receivedWeight ?? null, bags: l.bags ?? null })),
     p_ts: ts,
   });
+/** Saves a Job Work receipt as WAITING — no job card yet; "Add to workflow" makes them (supabase/migrations/105). id = a receipt being changed. Returns the receipt number. */
+export const saveJobWorkReceipt = (id: number | null, h: Omit<JobWorkInput, 'productId' | 'receivedQty' | 'receivedWeight' | 'itemDescription'>, lines: JobWorkLine[], user: string) =>
+  call<string>('save_job_work_receipt', {
+    p_id: id,
+    p_header: {
+      customer: h.customer.trim(),
+      challan_no: h.challanNo.trim(),
+      challan_date: h.challanDate || null,
+      material_source: h.materialSource,
+      processes: h.processes,
+      qc_required: h.qcRequired,
+      charge_basis: h.chargeBasis,
+      rate: h.rate ?? null,
+      process_rates: h.processRates ?? {},
+      due_date: h.dueDate || null,
+    },
+    p_lines: lines.map((l) => ({ item_name: l.itemName.trim(), material: l.material.trim(), size_mm: l.sizeMm ?? null, product_id: l.productId, received_qty: l.receivedQty ?? null, received_weight: l.receivedWeight ?? null, bags: l.bags ?? null })),
+    p_user: user,
+  });
+/** "Do Job Work" on a waiting receipt: the work to be done, QC, due date and charges are given now, and the job cards are made (supabase/migrations/106). Returns the job numbers. */
+export const releaseJobWorkReceipt = (id: number, h: Omit<JobWorkInput, 'productId' | 'receivedQty' | 'receivedWeight' | 'itemDescription'>, lines: JobWorkLine[], user: string) =>
+  call<string[]>('release_job_work_receipt', {
+    p_id: id,
+    p_header: {
+      customer: h.customer.trim(),
+      challan_no: h.challanNo.trim(),
+      challan_date: h.challanDate || null,
+      material_source: h.materialSource,
+      processes: h.processes,
+      qc_required: h.qcRequired,
+      charge_basis: h.chargeBasis,
+      rate: h.rate ?? null,
+      process_rates: h.processRates ?? {},
+      due_date: h.dueDate || null,
+    },
+    p_lines: lines.map((l) => ({ item_name: l.itemName.trim(), material: l.material.trim(), size_mm: l.sizeMm ?? null, product_id: l.productId, received_qty: l.receivedQty ?? null, received_weight: l.receivedWeight ?? null, bags: l.bags ?? null })),
+    p_user: user,
+  });
 /** Edits the challan, description, weight, customer, due date and charges of a received batch (supabase/migrations/45). */
 export const editJobWork = (jobNo: string, i: { customer: string; challanNo: string; challanDate: string; itemDescription: string; receivedWeight?: number; dueDate: string; chargeBasis: 'none' | 'piece' | 'kg' | 'process'; rate?: number; processRates?: Record<string, number> }, ts?: string) =>
   call<null>('edit_job_work', {

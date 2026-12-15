@@ -57,7 +57,18 @@ export const SHORTCUT_GROUPS: { title: string; rows: { keys: string[]; label: st
       { keys: ['N'], label: 'Add / New on this page (the green button at the top)' },
       { keys: ['?'], label: 'Show this list' },
       { keys: [MOD, '\\'], label: 'Show or hide the side menu' },
-      { keys: ['Esc'], label: 'Close a pop-up, the job drawer or this list' },
+      { keys: ['Esc'], label: 'Go back: closes a pop-up; on a form page it goes Back; on a list page it moves to the side menu' },
+      { keys: ['←', '→'], label: 'Switch between the tabs of a page' },
+    ],
+  },
+  {
+    title: 'In the side menu',
+    rows: [
+      { keys: ['↑', '↓'], label: 'Move to the previous / next item' },
+      { keys: ['→'], label: 'Open a group, then go into it' },
+      { keys: ['←'], label: 'Close a group, or go back to its heading' },
+      { keys: ['Enter'], label: 'Open the page — the arrows then switch its tabs' },
+      { keys: ['Esc'], label: 'Back to the page' },
     ],
   },
   {

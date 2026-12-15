@@ -218,9 +218,10 @@ export function Layout({ route, children }: { route: string; children: ReactNode
       key={n.route}
       className={`nav-item ${route === n.route ? 'active' : ''}`}
       title={ROUTE_KEY[n.route] ? `${n.label} (G then ${ROUTE_KEY[n.route]})` : n.label}
-      onClick={() => {
+      onClick={(e) => {
         go(n.route);
         setMobileOpen(false);
+        if (e.detail === 0) window.setTimeout(() => document.querySelector<HTMLElement>('main.content')?.focus({ preventScroll: true }), 60); // opened with the keyboard: the arrows now work on the page
       }}
     >
       <n.icon size={18} />
@@ -229,6 +230,37 @@ export function Layout({ route, children }: { route: string; children: ReactNode
     </button>
   );
 
+  // the side menu by keyboard: ↑ ↓ move, → opens a group (or goes into it), ← closes it (or goes to its heading), Enter opens the page, Esc goes back to the page
+  const onNavKey = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target as HTMLElement;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>('.nav .nav-head, .nav .nav-item')].filter((el) => el.offsetParent !== null);
+    const i = all.indexOf(t);
+    if (i < 0) return;
+    const isGroup = t.classList.contains('nav-head') || t.classList.contains('nav-sub-head');
+    const open = t.getAttribute('aria-expanded') === 'true';
+    const focusAt = (n: number) => all[Math.max(0, Math.min(all.length - 1, n))]?.focus();
+    if (e.key === 'ArrowDown') (e.preventDefault(), focusAt(i + 1));
+    else if (e.key === 'ArrowUp') (e.preventDefault(), focusAt(i - 1));
+    else if (e.key === 'Home') (e.preventDefault(), focusAt(0));
+    else if (e.key === 'End') (e.preventDefault(), focusAt(all.length - 1));
+    else if (e.key === 'ArrowRight' && isGroup) {
+      e.preventDefault();
+      if (!open) t.click();
+      else focusAt(i + 1);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (isGroup && open) t.click();
+      else {
+        // go to the heading this item is under
+        const parent = [...all.slice(0, i)].reverse().find((el) => (t.classList.contains('nav-sub-head') ? el.classList.contains('nav-head') : el.classList.contains('nav-head') || el.classList.contains('nav-sub-head')));
+        parent?.focus();
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      document.querySelector<HTMLElement>('main.content')?.focus({ preventScroll: true });
+    }
+  };
   const toggleSidebarRef = useRef<() => void>(() => undefined);
   const toggleSidebar = () => {
     if (window.innerWidth <= 960) return setMobileOpen(true);
@@ -242,7 +274,7 @@ export function Layout({ route, children }: { route: string; children: ReactNode
   return (
     <div className={`app ${mini ? 'mini' : ''}`}>
       <div className={`scrim ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} />
-      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
+      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`} onKeyDown={onNavKey}>
         <div className="brand">
           <button
             type="button"
@@ -336,7 +368,9 @@ export function Layout({ route, children }: { route: string; children: ReactNode
             <UserCard />
           </div>
         </header>
-        <main className="content">{children}</main>
+        <main className="content" tabIndex={-1}>
+          {children}
+        </main>
       </div>
 
     </div>

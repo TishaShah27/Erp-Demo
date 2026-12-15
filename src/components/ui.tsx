@@ -463,13 +463,27 @@ export function Tabs<T extends string>({
   onChange: (v: T) => void;
   items: { value: T; label: string; count?: number; tone?: Tone }[];
 }) {
+  // ← → (and Home / End) move between the tabs; the tab that is on is the one the Tab key lands on
+  const list = useRef<HTMLDivElement>(null);
+  const onKey = (e: React.KeyboardEvent) => {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+    if (!keys.includes(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const at = items.findIndex((x) => x.value === value);
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : Math.max(0, Math.min(items.length - 1, at + (e.key === 'ArrowRight' ? 1 : -1)));
+    e.preventDefault();
+    if (items[n]) {
+      onChange(items[n].value);
+      window.setTimeout(() => list.current?.querySelectorAll<HTMLElement>('[role="tab"]')[n]?.focus(), 0);
+    }
+  };
   return (
-    <div className="tabs" role="tablist">
+    <div className="tabs" role="tablist" ref={list} onKeyDown={onKey}>
       {items.map((it) => (
         <button
           key={it.value}
           role="tab"
           aria-selected={value === it.value}
+          tabIndex={value === it.value ? 0 : -1}
           className={`tab tone-${it.tone ?? 'neutral'} ${value === it.value ? 'active' : ''}`}
           onClick={() => onChange(it.value)}
         >
