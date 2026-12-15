@@ -1045,6 +1045,9 @@ select.filter { padding-right: 36px; }
 .acc-name b { font-size: 14px; }
 .acc-name .muted { font-size: 12px; }
 .seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 11px; background: var(--surface-3); border: 1px solid var(--border); flex-shrink: 0; }
+/* a segmented control is only as wide as its buttons — inside a flex / grid container it used to stretch across the whole row */
+.seg { width: fit-content; max-width: 100%; align-self: flex-start; justify-self: start; }
+.tabs { width: fit-content; max-width: 100%; align-self: flex-start; justify-self: start; }
 .seg-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 13px; border: 0; border-radius: 8px; background: transparent; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--text-3); cursor: pointer; transition: background .14s, color .14s; }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.on { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--tone), 0 1px 3px rgba(15, 23, 42, .12); color: var(--tone); }

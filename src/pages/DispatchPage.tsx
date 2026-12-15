@@ -110,7 +110,7 @@ export function DispatchPage() {
           <Empty icon={Truck} title="No dispatches in this view" text="Create a dispatch from available finished goods." action={<button className="btn btn-primary" onClick={() => newDispatch()}><Plus size={15} /> New Dispatch</button>} />
         ) : (
           <div className="table-wrap">
-            <table className="tbl">
+            <table className="tbl compact">
               <thead>
                 <tr>
                   <th>Dispatch No.</th>
@@ -132,24 +132,24 @@ export function DispatchPage() {
                   const p = getProduct(state, d.productId);
                   return (
                     <tr key={d.dispatchNo} className={rowTone(d.status)}>
-                      <td>
+                      <td className="nowrap">
                         <div className="mono strong">{d.dispatchNo}</div>
                         <Conf g="invoices">
                           <div className="sub">{d.invoiceNo}</div>
                         </Conf>
                       </td>
-                      <td>
+                      <td className="nowrap">
                         <JobLink jobNo={d.jobNo} />
                         {soOf(d.jobNo) && <div className="sub">Order {soOf(d.jobNo)}</div>}
                       </td>
-                      <td>
+                      <td style={{ maxWidth: 240 }}>
                         <Conf g="party_names">
-                          <div className="strong">{d.customer}</div>
+                          <div className="strong" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.customer}>{d.customer}</div>
                         </Conf>
-                        <div className="sub">{p.name}</div>
+                        <div className="sub" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.name}>{p.name}</div>
                       </td>
                       <td className="r qty-cell">{fmtNum(d.qty)}</td>
-                      <td className="r num">
+                      <td className="r num nowrap">
                         {d.bags.length}
                         <div className="sub">{d.bags[0]?.qty} / bag</div>
                       </td>
@@ -161,22 +161,23 @@ export function DispatchPage() {
                         <td className="mono nowrap">{d.vehicleNo || <span className="muted">—</span>}</td>
                       </Conf>
                       <td className="nowrap">{fmtDate(d.date)}</td>
-                      <td>
+                      <td className="nowrap">
                         <Badge status={d.status} />
-                        {d.status === 'Ready for Dispatch' && <div className="sub">Draft — not dispatched yet</div>}
+                        {d.status === 'Ready for Dispatch' && <div className="sub">Draft</div>}
                       </td>
-                      <td className="r nowrap">
+                      <td className="nowrap">
+                        <div className="icon-actions" style={{ gap: 6 }}>
                         {d.status === 'Ready for Dispatch' && (
                           <>
                             <button className="btn btn-sm btn-subtle" title="Open the draft: add or correct bags, then dispatch" onClick={() => openAction({ kind: 'dispatch', fgId: d.fgId, draftNo: d.dispatchNo })}>
                               <FileText size={13} /> Continue
-                            </button>{' '}
+                            </button>
                             <button className="btn btn-sm btn-success" onClick={() => setShipping(d)}>
                               <Truck size={13} /> Dispatch
                             </button>
                           </>
                         )}
-                        <button className="icon-btn" style={{ display: 'inline-grid', verticalAlign: 'middle', marginLeft: 4 }} title="Print process route card" onClick={() => printRouteCard(state, d.jobNo, flowOfJob(d.jobNo))}>
+                        <button className="icon-btn" title="Print process route card" onClick={() => printRouteCard(state, d.jobNo, flowOfJob(d.jobNo))}>
                           <ClipboardList size={16} />
                         </button>
                         {(() => {
@@ -184,16 +185,16 @@ export function DispatchPage() {
                           return jw ? (
                             <>
                             <DocButtons compact only="excel" build={(u) => docs.jobWorkReturnSpec(state, d, jw, u)} />
-                            <button className="icon-btn" style={{ display: 'inline-grid', verticalAlign: 'middle' }} title="Print return challan (job work)" onClick={() => printJobWorkReturn(state, d, jw)}>
+                            <button className="icon-btn" title="Print return challan (job work)" onClick={() => printJobWorkReturn(state, d, jw)}>
                               <Handshake size={16} />
                             </button>
                             </>
                           ) : null;
                         })()}
-                        <button className="icon-btn" style={{ display: 'inline-grid', verticalAlign: 'middle' }} title="Packing list" onClick={() => setViewing(d)}>
+                        <button className="icon-btn" title="Packing list" onClick={() => setViewing(d)}>
                           <FileText size={16} />
                         </button>
-                        <button className="icon-btn" style={{ display: 'inline-grid', verticalAlign: 'middle' }} title="View traceability" onClick={() => openTrace(d.jobNo)}>
+                        <button className="icon-btn" title="View traceability" onClick={() => openTrace(d.jobNo)}>
                           <Eye size={16} />
                         </button>
                         {/* Plant Head only (migration 98): Supervisor, Operator, Accounts, QC and Viewer do not get the button at all */}
@@ -201,7 +202,7 @@ export function DispatchPage() {
                           <Write res="dispatch">
                             <button
                               className="icon-btn danger"
-                              style={{ display: 'inline-grid', verticalAlign: 'middle' }}
+                             
                               title={d.status === 'Dispatched' ? 'Delete dispatch (Plant Head) — its pieces go back to Finished Goods' : 'Delete dispatch (Plant Head)'}
                               aria-label={`Delete ${d.dispatchNo}`}
                               onClick={() => setDeleting(d)}
@@ -210,6 +211,7 @@ export function DispatchPage() {
                             </button>
                           </Write>
                         )}
+                        </div>
                       </td>
                     </tr>
                   );
