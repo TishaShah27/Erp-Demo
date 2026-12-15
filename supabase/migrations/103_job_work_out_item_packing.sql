@@ -19,6 +19,9 @@ create table if not exists job_work_out_packs (
 alter table job_work_out_packs enable row level security;
 revoke all on job_work_out_packs from anon, authenticated;     -- read through v_job_work_out, written through save_job_work_out
 
+-- the view of an earlier run of this file reads the columns dropped below: it is dropped here and made again at the end of the file
+drop view if exists v_job_work_out;
+
 alter table job_work_out_items add column if not exists pack_no   int check (pack_no is null or pack_no > 0);
 alter table job_work_out_items add column if not exists weight_kg numeric(12, 3) check (weight_kg is null or weight_kg >= 0);
 -- the first version of this file put the packing on the item itself
