@@ -34,6 +34,8 @@ export interface JobWorkOut {
   boxesReturned: number;
   /** the party's own challan number for what came back */
   partyReturnChallan: string;
+  /** the bags / cartons of the challan (none when everything is loose) */
+  packs: OutPack[];
 }
 export interface OutItem {
   line: number;
@@ -41,9 +43,19 @@ export interface OutItem {
   qty: number;
   uom: string;
   receivedQty?: number;
+  /** migration 103: which bag / carton (OutPack.packNo) the item is in — empty when it is loose — and its weight in KG */
+  packNo?: number;
+  weightKg?: number;
 }
-export type OutInput = Omit<JobWorkOut, 'id' | 'status' | 'receivedOn' | 'receivedQty' | 'createdBy' | 'cratesReturned' | 'boxesReturned' | 'partyReturnChallan' | 'item' | 'qty' | 'uom' | 'jobNo' | 'items'> & {
-  items: { item: string; qty: number; uom: string }[];
+/** a bag or a carton (or another kind of pack) of the challan; the items with its number are inside it */
+export interface OutPack {
+  packNo: number;
+  packType: string;
+  weightKg?: number;
+}
+export type OutInput = Omit<JobWorkOut, 'id' | 'status' | 'receivedOn' | 'receivedQty' | 'createdBy' | 'cratesReturned' | 'boxesReturned' | 'partyReturnChallan' | 'item' | 'qty' | 'uom' | 'jobNo' | 'items' | 'packs'> & {
+  items: { item: string; qty: number; uom: string; packNo?: number; weightKg?: number }[];
+  packs: OutPack[];
 };
 export interface ReceiveInput {
   receivedOn: string;
@@ -94,13 +106,14 @@ export async function fetchJobWorkOut(): Promise<JobWorkOut[]> {
     // before migration 102 there is no items list: the entry's own item is its only line
     items:
       Array.isArray(r.items) && r.items.length
-        ? (r.items as Record<string, unknown>[]).map((x) => ({ line: n0(x.line), item: String(x.item ?? ''), qty: n0(x.qty), uom: String(x.uom ?? 'PCS'), receivedQty: x.received_qty == null ? undefined : Number(x.received_qty) }))
+        ? (r.items as Record<string, unknown>[]).map((x) => ({ line: n0(x.line), item: String(x.item ?? ''), qty: n0(x.qty), uom: String(x.uom ?? 'PCS'), receivedQty: x.received_qty == null ? undefined : Number(x.received_qty), packNo: x.pack_no == null ? undefined : Number(x.pack_no), weightKg: x.weight_kg == null ? undefined : Number(x.weight_kg) }))
         : [{ line: 1, item: (r.item as string) ?? '', qty: Number(r.qty), uom: (r.uom as string) ?? 'PCS', receivedQty: r.received_qty == null ? undefined : Number(r.received_qty) }],
     cratesSent: n0(r.crates_sent),
     boxesSent: n0(r.boxes_sent),
     cratesReturned: n0(r.crates_returned),
     boxesReturned: n0(r.boxes_returned),
     partyReturnChallan: (r.party_return_challan as string) ?? '',
+    packs: Array.isArray(r.packs) ? (r.packs as Record<string, unknown>[]).map((k) => ({ packNo: n0(k.pack_no), packType: String(k.pack_type ?? 'Bag'), weightKg: k.weight_kg == null ? undefined : Number(k.weight_kg) })) : [],
   }));
 }
 
@@ -111,7 +124,9 @@ export async function saveJobWorkOut(id: number | null, i: OutInput, user: strin
       out_no: i.outNo, out_date: i.outDate || null, vendor: i.vendor, contact: i.contact, phone: i.phone, process: i.process,
       // the first item is sent the old way too, so a database without migration 102 still saves the entry (its first item)
       item: i.items[0]?.item ?? '', qty: i.items[0]?.qty ?? null, uom: i.items[0]?.uom ?? 'PCS',
-      items: i.items, crates_sent: i.cratesSent, boxes_sent: i.boxesSent,
+      items: i.items.map((x) => ({ item: x.item, qty: x.qty, uom: x.uom, pack_no: x.packNo ?? null, weight_kg: x.weightKg ?? null })),
+      packs: i.packs.map((k) => ({ pack_no: k.packNo, pack_type: k.packType, weight_kg: k.weightKg ?? null })),
+      crates_sent: i.cratesSent, boxes_sent: i.boxesSent,
       challan_no: i.challanNo, due_date: i.dueDate || null, remind_days: i.remindDays, charges: i.charges ?? null, remarks: i.remarks,
     },
     p_user: user,

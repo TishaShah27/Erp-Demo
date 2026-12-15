@@ -284,7 +284,28 @@ export function jobWorkOutSpec(j: JobWorkOut, user: string): SheetSpec {
     // 6 sheet columns: the detail lines take 2 each, so no label is squeezed into a narrow column
     widths: [8, 30, 14, 14, 14, 14],
     blocks: [
-      back
+      j.packs.length > 0
+        ? (() => {
+            // bags and cartons: each pack is a bold line (with its own weight) and the items inside it follow, numbered through the whole challan; loose items last
+            let n = 0;
+            const itemRow = (x: (typeof j.items)[number]) => ({ cells: [++n, `    ${x.item}`, x.qty, x.uom, back ? x.receivedQty ?? x.qty : x.weightKg ?? ''] as SheetValue[] });
+            const lines = [
+              ...j.packs.flatMap((k) => {
+                const inside = j.items.filter((x) => x.packNo === k.packNo);
+                const kind = j.packs.filter((y) => y.packType === k.packType && y.packNo <= k.packNo).length;
+                const name = `${k.packType === 'Other' ? 'Pack' : k.packType} ${kind}`;
+                return [{ cells: ['', `${name} — ${inside.length} item${inside.length === 1 ? '' : 's'}`, '', '', back ? '' : k.weightKg ?? ''] as SheetValue[], bold: true }, ...inside.map(itemRow)];
+              }),
+              ...(j.items.some((x) => !x.packNo) ? [{ cells: ['', 'Loose items', '', '', ''] as SheetValue[], bold: true }, ...j.items.filter((x) => !x.packNo).map(itemRow)] : []),
+            ];
+            return {
+              headers: ['Sr. No.', 'Pack / Item', 'Quantity', 'Unit', back ? 'Received' : 'Weight (KG)'],
+              spans: [1, 2, 1, 1, 1],
+              align: ['center', 'left', 'right', 'center', 'right'] as ('left' | 'center' | 'right')[],
+              rows: [...lines, ...(tot && j.items.length > 1 ? [{ cells: ['', `Total — ${j.packs.length} pack${j.packs.length === 1 ? '' : 's'}`, tot.qty, tot.uom, back ? j.items.reduce((t, x) => t + (x.receivedQty ?? x.qty), 0) : j.items.reduce((t, x) => t + (x.weightKg ?? 0), 0) || ''] as SheetValue[], bold: true }] : [])],
+            };
+          })()
+        : back
         ? {
             headers: ['Sr. No.', 'Item', 'Quantity', 'Unit', 'Received'],
             spans: [1, 2, 1, 1, 1],

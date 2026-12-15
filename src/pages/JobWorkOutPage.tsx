@@ -19,7 +19,7 @@ import {
   useJobWorkOut,
   vendorBalances,
   type JobWorkOut,
-  type OutInput,
+  type OutItem, type OutInput,
   type OutStatus,
 } from '../jobworkout/service';
 import { useStore } from '../store/StoreContext';
@@ -31,6 +31,8 @@ import { usePaged } from '../components/Pager';
 
 const PROCESSES = ['Cutting', 'Forging', 'Trimming', 'Heat Treatment', 'CNC Machining', 'VMC', 'Machining', 'Plating', 'Grinding', 'Other'];
 const UOMS = ['PCS', 'KG', 'SET'];
+/** what an item can be packed in; anything else is typed under Other */
+const PACKS = ['Bag', 'Carton'];
 const statusChip = { Sent: 'chip chip-run', Received: 'chip chip-up', Cancelled: 'chip chip-subtle' } as const;
 const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 const qtyText = (j: JobWorkOut) => {
@@ -603,8 +605,75 @@ interface ItemRow {
   item: string;
   qty: string;
   uom: string;
+  weight: string;
 }
-const blankItem = (uom = 'PCS'): ItemRow => ({ item: '', qty: '', uom });
+/** a bag or a carton (or another kind of pack) and the items inside it */
+interface PackRow {
+  /** 'Bag', 'Carton', or any other word ('Other' when the word is not typed yet) */
+  type: string;
+  weight: string;
+  items: ItemRow[];
+}
+const blankItem = (uom = 'PCS'): ItemRow => ({ item: '', qty: '', uom, weight: '' });
+const blankPack = (type = 'Bag', uom = 'PCS'): PackRow => ({ type, weight: '', items: [blankItem(uom)] });
+/** the select shows Bag / Carton / Other; Other opens a box for the word */
+const packChoice = (t: string) => (PACKS.includes(t) ? t : 'Other');
+const filled = (r: ItemRow) => r.item.trim() !== '' || r.qty.trim() !== '' || r.weight.trim() !== '';
+const itemErr = (r: ItemRow) => (!r.item.trim() ? 'Enter the item' : !(Number(r.qty) > 0) ? 'Enter the quantity' : r.weight.trim() !== '' && !(Number(r.weight) >= 0) ? 'Weight: a number' : null);
+const toRow = (x: OutItem): ItemRow => ({ item: x.item, qty: String(x.qty), uom: x.uom, weight: x.weightKg != null ? String(x.weightKg) : '' });
+
+/** the items of one bag / carton, or the loose ones: name, quantity, unit, weight — every column has a set width, so nothing stretches */
+function ItemsTable({ rows, setRows, label }: { rows: ItemRow[]; setRows: (f: (l: ItemRow[]) => ItemRow[]) => void; label: string }) {
+  const setRow = (i: number, patch: Partial<ItemRow>) => setRows((l) => l.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  return (
+    <div className="bag-scroll">
+      <table className="bag-tbl jwo-items">
+        <thead>
+          <tr>
+            <th>Item name</th>
+            <th>Quantity</th>
+            <th>Unit</th>
+            <th>Weight (KG)</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const err = filled(r) ? itemErr(r) : null;
+            return (
+              <tr key={i}>
+                <td>
+                  <input className={`input ${err === 'Enter the item' ? 'bad' : ''}`} value={r.item} onChange={(e) => setRow(i, { item: e.target.value })} placeholder="e.g. Brass Bush" aria-label={`${label} item ${i + 1} name`} />
+                </td>
+                <td>
+                  <input className={`input num ${err === 'Enter the quantity' ? 'bad' : ''}`} type="number" inputMode="decimal" min={0} step="any" value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value })} aria-label={`${label} item ${i + 1} quantity`} />
+                </td>
+                <td>
+                  <select className="input" value={r.uom} onChange={(e) => setRow(i, { uom: e.target.value })} aria-label={`${label} item ${i + 1} unit`}>
+                    {(UOMS.includes(r.uom) ? UOMS : [...UOMS, r.uom]).map((u) => (
+                      <option key={u}>{u}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <input className={`input num ${err === 'Weight: a number' ? 'bad' : ''}`} type="number" inputMode="decimal" min={0} step="any" value={r.weight} onChange={(e) => setRow(i, { weight: e.target.value })} placeholder="optional" aria-label={`${label} item ${i + 1} weight in KG`} />
+                </td>
+                <td>
+                  <button type="button" className="icon-btn" title="Remove this item" onClick={() => setRows((l) => l.filter((_, k) => k !== i))}>
+                    <X size={15} />
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <button type="button" className="btn btn-sm btn-soft" style={{ marginTop: 6 }} onClick={() => setRows((l) => [...l, blankItem(l[l.length - 1]?.uom)])}>
+        <Plus size={14} /> {label === 'Loose' ? 'Add item' : `Add item to ${label}`}
+      </button>
+    </div>
+  );
+}
 
 function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null; items: JobWorkOut[]; onClose: () => void; onSaved: () => void | Promise<void> }) {
   const { masters, toast } = useStore();
@@ -624,19 +693,29 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
     cratesSent: entry ? String(entry.cratesSent || '') : '',
     boxesSent: entry ? String(entry.boxesSent || '') : '',
   });
-  const [rows, setRows] = useState<ItemRow[]>(entry?.items.length ? entry.items.map((x) => ({ item: x.item, qty: String(x.qty), uom: x.uom })) : [blankItem()]);
+  // the items: the loose ones, and the bags / cartons each holding items of its own
+  const [loose, setLoose] = useState<ItemRow[]>(entry ? entry.items.filter((x) => !x.packNo).map(toRow) : [blankItem()]);
+  const [packs, setPacks] = useState<PackRow[]>(entry ? entry.packs.map((k) => ({ type: k.packType || 'Bag', weight: k.weightKg != null ? String(k.weightKg) : '', items: entry.items.filter((x) => x.packNo === k.packNo).map(toRow) })) : [blankPack('Bag')]); // a new challan starts with Bag 1 (one blank item in it) and the loose items
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
-  const setRow = (i: number, patch: Partial<ItemRow>) => setRows((l) => l.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+  const setPack = (n: number, patch: Partial<PackRow>) => setPacks((l) => l.map((k, i) => (i === n ? { ...k, ...patch } : k)));
+  const setPackItems = (n: number) => (fn: (l: ItemRow[]) => ItemRow[]) => setPacks((l) => l.map((k, i) => (i === n ? { ...k, items: fn(k.items) } : k)));
 
-  const rowErr = rows.map((r) => (!r.item.trim() ? 'Enter the item' : !(Number(r.qty) > 0) ? 'Enter the quantity' : null));
+  // a blank loose row is ignored; a row that is started must be complete
+  const looseUsed = loose.filter(filled);
+  const packItems = packs.flatMap((k) => k.items);
+  const allItems = [...looseUsed, ...packItems];
+  const itemsOk = allItems.length > 0 && allItems.every((r) => !itemErr(r)) && packs.every((k) => k.items.length > 0 && (k.weight.trim() === '' || Number(k.weight) >= 0));
+  // "Bag 1", "Bag 2", "Carton 1" … numbered within each kind
+  const labels = packs.map((k, i) => `${k.type === 'Other' ? 'Pack' : k.type} ${packs.slice(0, i + 1).filter((x) => x.type === k.type).length}`);
+  const weightTotal = Math.round(allItems.reduce((t, r) => t + (Number(r.weight) || 0), 0) * 1000) / 1000;
   const count = (v: string) => (v.trim() === '' ? 0 : Number(v));
   const cs = count(f.cratesSent);
   const bs = count(f.boxesSent);
   const cErr = !Number.isInteger(cs) || cs < 0 ? 'Whole number' : entry && cs < entry.cratesReturned ? `${entry.cratesReturned} already returned` : null;
   const bErr = !Number.isInteger(bs) || bs < 0 ? 'Whole number' : entry && bs < entry.boxesReturned ? `${entry.boxesReturned} already returned` : null;
-  const total = totalQty(rows.filter((r) => Number(r.qty) > 0).map((r) => ({ qty: Number(r.qty), uom: r.uom })));
-  const valid = f.vendor.trim() !== '' && rowErr.every((e) => !e) && !cErr && !bErr && (!f.dueDate || f.dueDate >= f.outDate);
+  const total = totalQty(allItems.filter((r) => Number(r.qty) > 0).map((r) => ({ qty: Number(r.qty), uom: r.uom })));
+  const valid = f.vendor.trim() !== '' && itemsOk && !cErr && !bErr && (!f.dueDate || f.dueDate >= f.outDate);
 
   const save = async () => {
     setBusy(true);
@@ -655,10 +734,15 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
         remarks: f.remarks,
         cratesSent: cs,
         boxesSent: bs,
-        items: rows.map((r) => ({ item: r.item.trim(), qty: Number(r.qty), uom: r.uom })),
+        // loose items first, then each bag's items with the bag's number (the order is the same every time it is saved)
+        items: [
+          ...looseUsed.map((r) => ({ item: r.item.trim(), qty: Number(r.qty), uom: r.uom, weightKg: r.weight.trim() === '' ? undefined : Number(r.weight) })),
+          ...packs.flatMap((k, n) => k.items.map((r) => ({ item: r.item.trim(), qty: Number(r.qty), uom: r.uom, packNo: n + 1, weightKg: r.weight.trim() === '' ? undefined : Number(r.weight) }))),
+        ],
+        packs: packs.map((k, n) => ({ packNo: n + 1, packType: k.type.trim() || 'Bag', weightKg: k.weight.trim() === '' ? undefined : Number(k.weight) })),
       };
       await saveJobWorkOut(entry?.id ?? null, input, currentUserName());
-      toast({ kind: 'success', title: entry ? 'Challan updated' : 'Challan saved', message: `${f.challanNo || f.outNo} · ${rows.length} item${rows.length === 1 ? '' : 's'}${cs || bs ? ` · ${cs} crates, ${bs} boxes` : ''}` });
+      toast({ kind: 'success', title: entry ? 'Challan updated' : 'Challan saved', message: `${f.challanNo || f.outNo} · ${allItems.length} item${allItems.length === 1 ? '' : 's'}${packs.length ? ` in ${packs.length} pack${packs.length === 1 ? '' : 's'}` : ''}${cs || bs ? ` · ${cs} crates, ${bs} boxes` : ''}` });
       await onSaved();
     } catch (e) {
       toast({ kind: 'error', title: 'Could not save the challan', message: e instanceof Error ? e.message : String(e) });
@@ -724,59 +808,53 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
           </Field>
         </div>
 
-        <div className="section-label">Items</div>
-        <div className="bag-scroll">
-          <table className="bag-tbl big jwo-items">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Item Name</th>
-                <th>Quantity</th>
-                <th>Unit</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i}>
-                  <td className="muted">Item {i + 1}</td>
-                  <td>
-                    <input className={`input ${rowErr[i] === 'Enter the item' && (r.qty || rows.length > 1) ? 'bad' : ''}`} value={r.item} onChange={(e) => setRow(i, { item: e.target.value })} placeholder="e.g. Brass Bush" autoFocus={i > 0 && i === rows.length - 1 && !r.item} aria-label={`Item ${i + 1} name`} />
-                  </td>
-                  <td>
-                    <input className={`input num ${rowErr[i] === 'Enter the quantity' && r.item ? 'bad' : ''}`} type="number" inputMode="decimal" min={0} step="any" value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value })} aria-label={`Item ${i + 1} quantity`} />
-                  </td>
-                  <td>
-                    <select value={r.uom} onChange={(e) => setRow(i, { uom: e.target.value })} aria-label={`Item ${i + 1} unit`}>
-                      {(UOMS.includes(r.uom) ? UOMS : [...UOMS, r.uom]).map((u) => (
-                        <option key={u}>{u}</option>
-                      ))}
-                    </select>
-                  </td>
-                  <td>
-                    {rows.length > 1 && (
-                      <button type="button" className="icon-btn" title="Remove item" onClick={() => setRows((l) => l.filter((_, k) => k !== i))}>
-                        <X size={15} />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={2}>
-                  <button type="button" className="btn btn-sm btn-soft" onClick={() => setRows((l) => [...l, blankItem(l[l.length - 1]?.uom)])}>
-                    <Plus size={14} /> Add Item
-                  </button>
-                </td>
-                <td className="strong num">{total ? `${fmtNum(total.qty)} ${total.uom}` : `${rows.length} items`}</td>
-                <td colSpan={2} className="muted text-xs">
-                  {rows.length} item{rows.length === 1 ? '' : 's'}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+        <div className="section-label">Packing &amp; items</div>
+        <p className="muted text-sm" style={{ margin: '0 0 8px' }}>Choose what you are adding. A bag or carton holds items inside it; items that are not in one go under “Loose items”.</p>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-start', marginBottom: 14 }}>
+          <button type="button" className="btn btn-primary" onClick={() => setPacks((l) => [...l, blankPack('Bag', loose[0]?.uom)])}>
+            <Plus size={15} /> Add Bag
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => setPacks((l) => [...l, blankPack('Carton', loose[0]?.uom)])}>
+            <Plus size={15} /> Add Carton
+          </button>
+        </div>
+
+        {packs.map((k, n) => (
+          <div className="jwo-pack" key={n}>
+            <div className="jwo-pack-head">
+              <b className="jwo-pack-name">{labels[n]}</b>
+              <select className="input" value={packChoice(k.type)} onChange={(e) => setPack(n, { type: e.target.value === 'Other' ? (packChoice(k.type) === 'Other' ? k.type : 'Other') : e.target.value })} aria-label={`${labels[n]} kind`}>
+                {PACKS.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+                <option>Other</option>
+              </select>
+              {packChoice(k.type) === 'Other' && <input className="input" value={k.type === 'Other' ? '' : k.type} onChange={(e) => setPack(n, { type: e.target.value.trim() === '' ? 'Other' : e.target.value })} placeholder="What? e.g. Drum" aria-label={`${labels[n]} other kind`} />}
+              <label className="jwo-pack-w">
+                <span className="muted text-sm">Weight (KG)</span>
+                <input className={`input num ${k.weight.trim() !== '' && !(Number(k.weight) >= 0) ? 'bad' : ''}`} type="number" inputMode="decimal" min={0} step="any" value={k.weight} onChange={(e) => setPack(n, { weight: e.target.value })} placeholder="optional" />
+              </label>
+              <span style={{ flex: 1 }} />
+              <button type="button" className="icon-btn danger" title={`Remove ${labels[n]} and its items`} aria-label={`Remove ${labels[n]}`} onClick={() => setPacks((l) => l.filter((_, i) => i !== n))}>
+                <Trash2 size={16} />
+              </button>
+            </div>
+            {k.items.length === 0 && <div className="callout warn" style={{ margin: '0 0 8px' }}>This {k.type.toLowerCase()} has no items. Add one, or remove it.</div>}
+            <ItemsTable rows={k.items} setRows={setPackItems(n)} label={labels[n]} />
+          </div>
+        ))}
+
+        <div className={packs.length ? 'jwo-pack jwo-loose' : ''}>
+          {packs.length > 0 && <div className="jwo-pack-head"><b className="jwo-pack-name">Loose items</b><span className="muted text-sm">not in a bag or carton</span></div>}
+          <ItemsTable rows={loose} setRows={setLoose} label="Loose" />
+        </div>
+
+        <div className="jwo-total">
+          <b>Total</b>
+          <span>{allItems.length} item{allItems.length === 1 ? '' : 's'}</span>
+          <span>{total ? `${fmtNum(total.qty)} ${total.uom}` : ''}</span>
+          {packs.length > 0 && <span>{packs.length} pack{packs.length === 1 ? '' : 's'}</span>}
+          {weightTotal > 0 && <span>{fmtNum(weightTotal)} KG (items)</span>}
         </div>
 
         <div className="section-label">Plastic crates & packing boxes</div>

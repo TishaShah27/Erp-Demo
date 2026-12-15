@@ -36,6 +36,7 @@ import { Layout } from './components/Layout';
 import { Toasts } from './components/Toasts';
 import { TraceDrawer } from './components/TraceDrawer';
 import { ActionHost } from './components/ActionHost';
+import { ShortcutHost } from './shortcuts/ShortcutHost';
 import { Dashboard } from './pages/Dashboard';
 import { RawInventoryPage } from './pages/RawInventoryPage';
 import { StagePage } from './pages/StagePage';
@@ -232,6 +233,7 @@ function Shell() {
         </Layout>
         <TraceDrawer />
         <ActionHost />
+        <ShortcutHost />
         <DieHost />
         <Toasts />
         <NotificationHost />

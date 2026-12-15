@@ -50,7 +50,9 @@ import {
   BadgeIndianRupee,
   ClipboardCheck,
   PieChart,
+  Keyboard,
 } from 'lucide-react';
+import { OPEN_HELP, ROUTE_KEY, TOGGLE_SIDEBAR, TOGGLE_THEME } from '../shortcuts/keys';
 import { useStore } from '../store/StoreContext';
 import { jobSummary, STAGE_LABEL } from '../store/engine';
 import { Badge, FLOW_STEPS, go, type Icon } from './ui';
@@ -128,7 +130,7 @@ const workflowItems = (): NavItem[] => {
   ];
 };
 
-const SECTIONS: { id: string; title: string; icon: Icon; items: NavItem[] }[] = [
+export const SECTIONS: { id: string; title: string; icon: Icon; items: NavItem[] }[] = [
   { id: 'main', title: 'Main Menu', icon: LayoutGrid, items: [ALL_NAV[0], { route: 'workflow-overview', label: 'Workflow Overview', icon: Activity }, { route: 'work-hub-group', label: 'Work Hub', icon: ClipboardList, children: [{ route: 'work-hub', label: 'Overview & My Tasks', icon: ClipboardList }, { route: 'task-assignment', label: 'Task Assignment', icon: ListChecks }] }, ...WORKFLOW_NAV.filter((n) => n.route === 'raw-inventory'), { route: 'follow-ups', label: 'Follow-ups', icon: BellRing }] },
   { id: 'sales', title: 'Sales & Orders', icon: Briefcase, items: SALES_NAV },
   { id: 'purchase', title: 'Purchase & Procurement', icon: ShoppingBag, items: PURCHASE_NAV },
@@ -138,7 +140,9 @@ const SECTIONS: { id: string; title: string; icon: Icon; items: NavItem[] }[] = 
   { id: 'reports', title: 'Reports & Masters', icon: BarChart3, items: REPORT_NAV },
 ];
 
-const SETTINGS_SECTION = { id: 'settings', title: 'Settings', icon: Settings, items: [{ route: 'settings', label: 'Access Control', icon: KeyRound }, { route: 'users', label: 'Users', icon: Users }, { route: 'lists', label: 'Drop-down Lists', icon: ListOrdered }, { route: 'units', label: 'Units', icon: Ruler }] as NavItem[] };
+export const SETTINGS_SECTION = { id: 'settings', title: 'Settings', icon: Settings, items: [{ route: 'settings', label: 'Access Control', icon: KeyRound }, { route: 'users', label: 'Users', icon: Users }, { route: 'lists', label: 'Drop-down Lists', icon: ListOrdered }, { route: 'units', label: 'Units', icon: Ruler }] as NavItem[] };
+/** every section of the menu, for the quick-go window (Ctrl+K) */
+export const NAV_SECTIONS = [...SECTIONS, SETTINGS_SECTION];
 
 const readLS = (k: string) => {
   try {
@@ -177,6 +181,17 @@ export function Layout({ route, children }: { route: string; children: ReactNode
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') ?? 'light');
 
   useEffect(() => {
+    const side = () => toggleSidebarRef.current();
+    const dark = () => setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+    window.addEventListener(TOGGLE_SIDEBAR, side);
+    window.addEventListener(TOGGLE_THEME, dark);
+    return () => {
+      window.removeEventListener(TOGGLE_SIDEBAR, side);
+      window.removeEventListener(TOGGLE_THEME, dark);
+    };
+  }, []);
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     writeLS('forgeflow.theme', theme);
   }, [theme]);
@@ -202,7 +217,7 @@ export function Layout({ route, children }: { route: string; children: ReactNode
     <button
       key={n.route}
       className={`nav-item ${route === n.route ? 'active' : ''}`}
-      title={n.label}
+      title={ROUTE_KEY[n.route] ? `${n.label} (G then ${ROUTE_KEY[n.route]})` : n.label}
       onClick={() => {
         go(n.route);
         setMobileOpen(false);
@@ -214,6 +229,7 @@ export function Layout({ route, children }: { route: string; children: ReactNode
     </button>
   );
 
+  const toggleSidebarRef = useRef<() => void>(() => undefined);
   const toggleSidebar = () => {
     if (window.innerWidth <= 960) return setMobileOpen(true);
     setMini((m) => {
@@ -221,17 +237,25 @@ export function Layout({ route, children }: { route: string; children: ReactNode
       return !m;
     });
   };
+  toggleSidebarRef.current = toggleSidebar;
 
   return (
     <div className={`app ${mini ? 'mini' : ''}`}>
       <div className={`scrim ${mobileOpen ? 'open' : ''}`} onClick={() => setMobileOpen(false)} />
       <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
         <div className="brand">
-          <img
-            src={mini ? "/everest-icon.png" : "/everest-logo.png"}
-            alt="Everest Auto Forge"
-            className="brand-logo-img"
-          />
+          <button
+            type="button"
+            className="brand-btn"
+            onClick={() => {
+              go('dashboard');
+              setMobileOpen(false);
+            }}
+            title="Everest Auto Forge — go to the Dashboard (G then D)"
+            aria-label="Go to the Dashboard"
+          >
+            <img src={mini ? "/everest-icon.png" : "/everest-logo.png"} alt="Everest Auto Forge" className="brand-logo-img" />
+          </button>
         </div>
         <nav className="nav">
           {[
@@ -291,6 +315,9 @@ export function Layout({ route, children }: { route: string; children: ReactNode
           </button>
           <JobSearch />
           <div className="top-right">
+            <button className="round-btn" onClick={() => window.dispatchEvent(new Event(OPEN_HELP))} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">
+              <Keyboard size={18} />
+            </button>
             <NotificationBell />
             <ActionBell />
             <button

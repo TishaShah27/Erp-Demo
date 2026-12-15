@@ -28,6 +28,7 @@ import { nextStep, pendingSteps } from '../components/workflow';
 import { useFollowups } from '../followups/useFollowups';
 import { BellRing, Cog, Cpu } from 'lucide-react';
 import { AnimatedNum } from '../components/motion';
+import { MetalPriceCard } from '../prices/MetalPriceCard';
 import { UtilityWidgets } from '../widgets/UtilityWidgets';
 import { PendingOrders } from '../widgets/PendingOrders';
 import { fmtKg, fmtNum, plural, timeAgo, todayISO } from '../components/format';
@@ -165,6 +166,10 @@ export function Dashboard({ navigate }: { navigate: (r: string) => void }) {
         <Kpi label="Finished Goods" value={d.fgAvail} unit="PCS" hint={`${fmtNum(d.fgReserved)} more packed for dispatch`} icon={PackageCheck} tone="green" onClick={() => navigate('finished-goods')} />
         <Kpi label="Follow-ups Due" value={followLoading ? 0 : followDue.length} icon={BellRing} tone={followDue.some((f) => f.due && f.due < todayISO()) ? 'red' : 'violet'} hint="tomorrow, today or overdue" onClick={() => navigate('follow-ups')} />
         <Kpi label="Today's Dispatch" value={d.todayQty} unit="PCS" hint={`${d.todayCount} dispatch${d.todayCount === 1 ? '' : 'es'} today`} icon={Truck} tone="teal" onClick={() => navigate('dispatch')} />
+      </div>
+      {/* NALCO aluminium prices: every grade of the latest circular, between the first cards and the stage cards */}
+      <div className="mb-lg np-full">
+        <MetalPriceCard />
       </div>
       <div className="kpis k5 k7">
         <Kpi label="At Cutting" value={d.stage.cutting.jobs} unit="jobs" hint={`${fmtNum(d.stage.cutting.wip)} PCS`} icon={Scissors} tone="amber" onClick={() => navigate('cutting')} />
