@@ -1,8 +1,8 @@
 // One definition, two outputs. A document is described once as a SheetSpec (src/export/xlsxSheet.ts: the company form layout — logo,
 // form number, title, detail lines, tables, notes, Checked By / Reviewed By); the Excel sheet is written from it, and the PDF (the print
 // dialog → "Save as PDF") is drawn from the SAME description, so the two always carry the same content.
-import { useState } from 'react';
-import { FileSpreadsheet, FileText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, FileSpreadsheet, FileText } from 'lucide-react';
 import { currentUserName } from '../auth/access';
 import { printHtml } from '../components/printHtml';
 import { ROUTE_CARD_CSS } from '../components/routeCard';
@@ -164,4 +164,85 @@ export function listSpec(d: ListDoc, user: string): SheetSpec {
 /** Excel + PDF of a list page (the rows as they are filtered on screen) */
 export function ListButtons({ doc, compact }: { doc: () => ListDoc; compact?: boolean }) {
   return <DocButtons compact={compact} build={(u) => listSpec(doc(), u)} />;
+}
+
+export interface DocChoice {
+  label: string;
+  kind: 'excel' | 'pdf';
+  build: Build;
+}
+
+/**
+ * One button that opens a short list of downloads (for example "Detailed — PDF", "Summary — Excel"). The list is placed on the screen itself, so a
+ * table that scrolls does not cut it off.
+ */
+export function DocMenu({ choices, title = 'Download', compact = true, label = 'Download' }: { choices: DocChoice[]; title?: string; compact?: boolean; label?: string }) {
+  const { toast } = useStore();
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!at) return;
+    const close = () => setAt(null);
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    const down = (e: MouseEvent) => !(e.target as HTMLElement).closest?.('.doc-menu') && !btn.current?.contains(e.target as Node) && close();
+    window.addEventListener('keydown', key);
+    window.addEventListener('mousedown', down);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('mousedown', down);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [at]);
+
+  const run = async (c: DocChoice) => {
+    setAt(null);
+    if (busy) return;
+    setBusy(true);
+    try {
+      const spec = await c.build(currentUserName());
+      if (c.kind === 'excel') await downloadFormSheet(spec);
+      else printSpec(spec);
+    } catch (e) {
+      toast({ kind: 'error', title: c.kind === 'excel' ? 'Could not create the Excel sheet' : 'Could not create the PDF', message: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={btn}
+        className={compact ? 'icon-btn' : 'btn btn-subtle'}
+        disabled={busy}
+        title={title}
+        aria-label={title}
+        aria-haspopup="menu"
+        aria-expanded={!!at}
+        onClick={(e) => {
+          e.stopPropagation();
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt(at ? null : { x: Math.max(8, Math.min(window.innerWidth - 232, r.right - 224)), y: r.bottom + 4 });
+        }}
+      >
+        <FileText size={16} />
+        {!compact && <> {label}</>}
+        {!compact && <ChevronDown size={13} />}
+      </button>
+      {at && (
+        <div className="doc-menu" role="menu" style={{ left: at.x, top: at.y }}>
+          {choices.map((c) => (
+            <button key={c.label} role="menuitem" className="doc-menu-item" onClick={() => void run(c)}>
+              {c.kind === 'excel' ? <FileSpreadsheet size={15} /> : <FileText size={15} />} {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
 }

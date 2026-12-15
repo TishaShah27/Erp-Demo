@@ -7,6 +7,7 @@ import { useStore } from '../store/StoreContext';
 import { canSee } from '../auth/access';
 import { useOrders } from '../salesmod/hooks';
 import { useDies } from '../dies/DieContext';
+import { HT_JOB_WORK_PRODUCT } from '../jobwork/htItem';
 import { withDocNo } from '../db/client';
 import { DocNoField, useDocNo } from '../components/DocNoField';
 import { lotAvailableWeight, materialKey, parseMaterialKey, STAGE_LABEL } from '../store/engine';
@@ -121,7 +122,7 @@ function NewJobForm({ open, presetSo, presetItem, onClose, openAction }: { open:
   const { state, masters, run, openTrace, busy } = useStore();
   const pf = useProductFlows();
   const st = useStock();
-  const p0 = state.products[0];
+  const p0 = state.products.find((p) => p.id !== HT_JOB_WORK_PRODUCT) ?? state.products[0];
   const [productId, setProductId] = useState(p0.id);
   const product = state.products.find((p) => p.id === productId)!;
   const [matKey, setMatKey] = useState(materialKey(p0.material, p0.od));
@@ -227,12 +228,12 @@ function NewJobForm({ open, presetSo, presetItem, onClose, openAction }: { open:
     // customers that have items first (A → Z), then the rest (A → Z)
     return [...by.values()].sort((a, b) => Number(b.items > 0) - Number(a.items > 0) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [masters.customers, state.products, customer]);
-  const custProducts = customer ? state.products.filter((p) => p.defaultCustomer && sameName(p.defaultCustomer, customer)) : [];
+  const custProducts = customer ? state.products.filter((p) => p.id !== HT_JOB_WORK_PRODUCT && p.defaultCustomer && sameName(p.defaultCustomer, customer)) : [];
   // a customer with no item in Product Master: nothing to make for them — the form says so in red and cannot be saved
   // (an item picked from a Sales Order line still goes through: the order says what to make)
   const fromOrder = !!soNo && soLines.some((l) => findProduct(l.product)?.id === productId);
   const noItems = !!customer && custProducts.length === 0 && !fromOrder;
-  const itemOptions = custProducts.length ? (custProducts.some((p) => p.id === productId) ? custProducts : [product, ...custProducts]) : state.products;
+  const itemOptions = custProducts.length ? (custProducts.some((p) => p.id === productId) ? custProducts : [product, ...custProducts]) : state.products.filter((p) => p.id !== HT_JOB_WORK_PRODUCT);
   // the bars offered: only the same metal as the item's raw material (a Brass item never offers Aluminium); any size of it can be picked
   const metal = metalOf(product.material);
   const matOptions = metal ? materials.filter(([k]) => k === matKey || metalOf(parseMaterialKey(k).material) === metal) : materials;

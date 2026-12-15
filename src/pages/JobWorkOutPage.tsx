@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Boxes, CheckCircle2, Package, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
+import { ArrowLeft, Boxes, CheckCircle2, Eye, Package, Pencil, Plus, Send, Trash2, Undo2, X } from 'lucide-react';
 import { Conf, Write, canSee, currentUserName, searchable } from '../auth/access';
 import { Confirm, Empty, Field, FilterMenu, JobLink, Modal, NumInput, PageHeader, Search, Tabs } from '../components/ui';
 import { fmtDate, fmtNum, matches, todayISO } from '../components/format';
@@ -23,7 +23,7 @@ import {
   type OutStatus,
 } from '../jobworkout/service';
 import { useStore } from '../store/StoreContext';
-import { DocButtons } from '../export/docOutput';
+import { DocButtons, DocMenu } from '../export/docOutput';
 import * as docs from '../export/documents';
 import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
@@ -83,6 +83,7 @@ export function JobWorkOutPage() {
   const [statusF, setStatusF] = useState<'all' | OutStatus | 'late' | 'pending'>('all');
   const [editing, setEditing] = useState<JobWorkOut | 'new' | null>(null);
   const [receiving, setReceiving] = useState<JobWorkOut | null>(null);
+  const [viewing, setViewing] = useState<JobWorkOut | null>(null);
   const [deleting, setDeleting] = useState<JobWorkOut | null>(null);
 
   const sent = jw.items.filter((j) => j.status === 'Sent');
@@ -276,7 +277,9 @@ export function JobWorkOutPage() {
                             </td>
                             <Conf g="party_names">
                               <td>
-                                <div className="strong">{j.vendor || '—'}</div>
+                                <button type="button" className="btn-link strong" style={{ textAlign: 'left' }} title="View the challan and download the PDF" onClick={() => setViewing(j)}>
+                                  {j.vendor || '—'}
+                                </button>
                                 <div className="sub">{[j.contact, j.phone].filter(Boolean).join(' · ')}</div>
                               </td>
                             </Conf>
@@ -312,7 +315,18 @@ export function JobWorkOutPage() {
                             </td>
                             <td className="r nowrap">
                               <div className="icon-actions">
-                                <DocButtons compact build={(u) => docs.jobWorkOutSpec(j, u)} />
+                                <button className="icon-btn" title="View the challan" aria-label={`View ${j.outNo}`} onClick={() => setViewing(j)}>
+                                  <Eye size={16} />
+                                </button>
+                                <DocMenu
+                                  title="Download the challan — detailed or summary"
+                                  choices={[
+                                    { label: 'Detailed — PDF', kind: 'pdf', build: (u) => docs.jobWorkOutSpec(j, u, 'detailed') },
+                                    { label: 'Detailed — Excel', kind: 'excel', build: (u) => docs.jobWorkOutSpec(j, u, 'detailed') },
+                                    { label: 'Summary — PDF', kind: 'pdf', build: (u) => docs.jobWorkOutSpec(j, u, 'summary') },
+                                    { label: 'Summary — Excel', kind: 'excel', build: (u) => docs.jobWorkOutSpec(j, u, 'summary') },
+                                  ]}
+                                />
                                 <Write res="job_work_out">
                                   {j.status === 'Sent' ? (
                                     <button className="btn btn-subtle btn-sm" onClick={() => setReceiving(j)}>
@@ -352,6 +366,7 @@ export function JobWorkOutPage() {
         </div>
       )}
 
+      {viewing && <ChallanView j={viewing} onClose={() => setViewing(null)} />}
       {receiving && <ReceiveModal entry={receiving} onClose={() => setReceiving(null)} onDone={async () => { setReceiving(null); await jw.reload(); }} />}
       <Confirm
         open={!!deleting}
@@ -697,6 +712,7 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
   const [loose, setLoose] = useState<ItemRow[]>(entry ? entry.items.filter((x) => !x.packNo).map(toRow) : [blankItem()]);
   const [packs, setPacks] = useState<PackRow[]>(entry ? entry.packs.map((k) => ({ type: k.packType || 'Bag', weight: k.weightKg != null ? String(k.weightKg) : '', items: entry.items.filter((x) => x.packNo === k.packNo).map(toRow) })) : [blankPack('Bag')]); // a new challan starts with Bag 1 (one blank item in it) and the loose items
   const [busy, setBusy] = useState(false);
+  const [format, setFormat] = useState<'detailed' | 'summary'>('detailed');
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const setPack = (n: number, patch: Partial<PackRow>) => setPacks((l) => l.map((k, i) => (i === n ? { ...k, ...patch } : k)));
   const setPackItems = (n: number) => (fn: (l: ItemRow[]) => ItemRow[]) => setPacks((l) => l.map((k, i) => (i === n ? { ...k, items: fn(k.items) } : k)));
@@ -760,6 +776,17 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
             <button className="btn btn-subtle" onClick={onClose} disabled={busy}>
               <ArrowLeft size={15} /> Back
             </button>
+            {entry && (
+              <>
+                {/* the challan as saved: Detailed = every item inside every bag, Summary = totals only */}
+                <select value={format} onChange={(e) => setFormat(e.target.value as 'detailed' | 'summary')} title="Detailed: every bag and the items inside it. Summary: only the total quantity and weight." aria-label="Challan format" style={{ width: 'auto' }}>
+                  <option value="detailed">Detailed challan</option>
+                  <option value="summary">Summary challan</option>
+                </select>
+                <DocButtons only="pdf" build={(u) => docs.jobWorkOutSpec(entry, u, format)} />
+                <DocButtons only="excel" build={(u) => docs.jobWorkOutSpec(entry, u, format)} />
+              </>
+            )}
             <button className="btn btn-primary" disabled={!valid || busy} onClick={() => void save()}>
               Save
             </button>
@@ -876,5 +903,79 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
         </div>
       </div>
     </>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------- view
+/** Read-only view of one challan: its details, the bags / cartons and the items inside them — with the PDF and Excel (detailed or summary) to download. */
+function ChallanView({ j, onClose }: { j: JobWorkOut; onClose: () => void }) {
+  const [format, setFormat] = useState<'detailed' | 'summary'>('detailed');
+  const no = j.challanNo || j.outNo;
+  const loose = j.items.filter((x) => !x.packNo);
+  const kindNo = (k: JobWorkOut['packs'][number]) => j.packs.filter((y) => y.packType === k.packType && y.packNo <= k.packNo).length;
+  const itemsTable = (list: JobWorkOut['items']) => (
+    <table className="tbl compact">
+      <thead>
+        <tr><th>Item</th><th className="r">Qty</th><th>Unit</th><th className="r">Weight (KG)</th>{j.status === 'Received' && <th className="r">Came back</th>}</tr>
+      </thead>
+      <tbody>
+        {list.map((x) => (
+          <tr key={x.line}>
+            <td className="strong">{x.item}</td>
+            <td className="r">{fmtNum(x.qty)}</td>
+            <td>{x.uom}</td>
+            <td className="r">{x.weightKg != null ? fmtNum(x.weightKg) : <span className="muted">—</span>}</td>
+            {j.status === 'Received' && <td className="r">{fmtNum(x.receivedQty ?? x.qty)}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  return (
+    <Modal
+      open
+      size="lg"
+      icon={Send}
+      title={`Delivery Challan ${no}`}
+      subtitle={`${fmtDate(j.outDate)}${j.outNo !== no ? ` · Entry ${j.outNo}` : ''} · ${j.status === 'Sent' ? 'With the party' : j.status === 'Received' ? 'Received back' : 'Cancelled'}`}
+      onClose={onClose}
+      footer={
+        <>
+          <select value={format} onChange={(e) => setFormat(e.target.value as 'detailed' | 'summary')} title="Detailed: every bag and the items inside it. Summary: only the total quantity and weight." aria-label="Challan format" style={{ width: 'auto' }}>
+            <option value="detailed">Detailed challan</option>
+            <option value="summary">Summary challan</option>
+          </select>
+          <DocButtons only="pdf" build={(u) => docs.jobWorkOutSpec(j, u, format)} />
+          <DocButtons only="excel" build={(u) => docs.jobWorkOutSpec(j, u, format)} />
+          <button className="btn" onClick={onClose}>Close</button>
+        </>
+      }
+    >
+      <div className="kv-grid">
+        {canSee('party_names') && <div><div className="k muted text-sm">Given to</div><div className="strong">{j.vendor || '—'}</div></div>}
+        <div><div className="k muted text-sm">Contact</div><div>{[j.contact, j.phone].filter(Boolean).join(' · ') || '—'}</div></div>
+        <div><div className="k muted text-sm">Work to be done</div><div>{j.process || '—'}</div></div>
+        <div><div className="k muted text-sm">Due date</div><div>{j.dueDate ? fmtDate(j.dueDate) : '—'}</div></div>
+        {j.status === 'Received' && <div><div className="k muted text-sm">Received on</div><div>{j.receivedOn ? fmtDate(j.receivedOn) : '—'}{j.partyReturnChallan ? ` · party challan ${j.partyReturnChallan}` : ''}</div></div>}
+        {(j.cratesSent > 0 || j.boxesSent > 0) && <div><div className="k muted text-sm">Crates / boxes</div><div>{j.cratesSent} crates · {j.boxesSent} boxes{j.status !== 'Sent' ? ` (back: ${j.cratesReturned} / ${j.boxesReturned})` : ''}</div></div>}
+      </div>
+
+      {j.packs.map((k) => (
+        <div key={k.packNo} style={{ marginTop: 14 }}>
+          <div className="section-label" style={{ marginTop: 0 }}>
+            {k.packType === 'Other' ? 'Pack' : k.packType} {kindNo(k)}
+            {k.weightKg != null && <span className="muted"> · {fmtNum(k.weightKg)} KG</span>}
+          </div>
+          {itemsTable(j.items.filter((x) => x.packNo === k.packNo))}
+        </div>
+      ))}
+      {loose.length > 0 && (
+        <div style={{ marginTop: 14 }}>
+          <div className="section-label" style={{ marginTop: 0 }}>{j.packs.length ? 'Loose items' : 'Items'}</div>
+          {itemsTable(loose)}
+        </div>
+      )}
+      {j.remarks && <p className="muted" style={{ marginTop: 14 }}>Remarks: {j.remarks}</p>}
+    </Modal>
   );
 }

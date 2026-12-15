@@ -24,6 +24,7 @@ import * as docs from '../export/documents';
 import { ListButtons } from '../export/docOutput';
 import { FORM_FORMATS } from '../export/xlsxSheet';
 import { usePaged } from '../components/Pager';
+import { HT_JOB_WORK_PRODUCT } from '../jobwork/htItem';
 import { ScrapBagsEditor, sameScrap, scrapCheck, scrapRowsOf, type ScrapRow } from '../jobwork/ScrapBags';
 
 type Proc = JobWork['processes'];
@@ -338,8 +339,8 @@ function JobWorkEdit({ w, onClose }: { w: JobWork; onClose: () => void }) {
 
 // ============================================================== the form ===
 /** one line of the receipt as typed */
-interface LineIn { item: string; material: string; size: string; productId: string; auto: boolean; qty: string; weight: string }
-const blankLine = (): LineIn => ({ item: 'Round Bar', material: '', size: '', productId: '', auto: true, qty: '', weight: '' });
+interface LineIn { item: string; material: string; size: string; productId: string; auto: boolean; qty: string; weight: string; bags: string }
+const blankLine = (): LineIn => ({ item: 'Round Bar', material: '', size: '', productId: '', auto: true, qty: '', weight: '', bags: '' });
 
 /**
  * Receive a customer's material for job work: one receipt (challan) with one or more lines — e.g. 70 mm Round Bar 100 KG and
@@ -362,14 +363,16 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
   const st = useStock();
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
   const anyProcess = proc.cutting || proc.forging || proc.trimming || proc.heatTreatment;
-  const src = source; // our own stock: raw bar when Cutting is ticked, otherwise our stock of parts (Product Master) that are ready for the first process
+  // Heat Treatment is the ONLY work: the parts come as an item, its weight and the bags — no product to make it into, no pieces, no size
+  const htOnly = proc.heatTreatment && !proc.cutting && !proc.forging && !proc.trimming;
+  const src = htOnly ? 'customer' : source; // our own stock: raw bar when Cutting is ticked, otherwise our stock of parts (Product Master) that are ready for the first process
   const firstKey = PROCESSES.find((x) => proc[x.key])?.key;
   const first = PROCESSES.find((x) => proc[x.key]);
 
   // MADE INTO (JOB CARD) lists only the chosen customer's products (Product Master → Default Customer); no customer = every product
   const custKey = f.customer.trim().toLowerCase();
   const productsFor = useMemo(
-    () => (custKey ? state.products.filter((p) => (p.defaultCustomer || '').trim().toLowerCase() === custKey) : state.products),
+    () => (custKey ? state.products.filter((p) => (p.defaultCustomer || '').trim().toLowerCase() === custKey) : state.products).filter((p) => p.id !== HT_JOB_WORK_PRODUCT),
     [state.products, custKey],
   );
   // the product a line's job card makes: picked by hand, or found from the material and size when exactly one of the customer's products matches
@@ -413,6 +416,7 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
   const lineErr = (l: LineIn): string | null => {
     const q = Number(l.qty);
     if (!l.item.trim()) return 'Enter the item';
+    if (htOnly) return !(Number(l.weight) > 0) ? 'Enter the weight in KG' : !(Number(l.bags) >= 1 && Number.isInteger(Number(l.bags))) ? 'Enter the number of bags (a whole number)' : null;
     if (!l.productId) return custKey && productsFor.length === 0 ? 'This customer has no products in Product Master' : 'Choose the product it is made into';
     if (l.qty === '' ? !qtyOptional : !(q > 0) || !Number.isInteger(q)) return qtyOptional ? 'Pieces must be a whole number (or leave it blank)' : 'Enter a whole number of pieces — or tick Cutting to receive by weight only';
     if (!(Number(l.weight) > 0)) return 'Enter the weight in KG';
@@ -421,8 +425,9 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
     return null;
   };
   const errs = lines.map(lineErr);
-  const totalQty = lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
-  const blankQty = lines.some((l) => l.qty.trim() === '');
+  const totalBags = lines.reduce((t, l) => t + (Number(l.bags) || 0), 0);
+  const totalQty = htOnly ? totalBags : lines.reduce((t, l) => t + (Number(l.qty) || 0), 0);
+  const blankQty = !htOnly && lines.some((l) => l.qty.trim() === '');
   const totalKg = Math.round(lines.reduce((t, l) => t + (Number(l.weight) || 0), 0) * 1000) / 1000;
   const scrapChk = scrapCheck(scrap);
   const lineLabel = (l: LineIn) => [l.item.trim() || 'Item', l.material.trim(), Number(l.size) > 0 ? `${l.size} mm` : ''].filter(Boolean).join(' · ');
@@ -450,7 +455,9 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
       processRates: can('sales_rates') && basis === 'process' ? processRates : undefined,
       dueDate: f.dueDate,
     };
-    const body: api.JobWorkLine[] = lines.map((l) => ({ itemName: l.item, material: l.material, sizeMm: Number(l.size) > 0 ? Number(l.size) : undefined, productId: l.productId, receivedQty: l.qty.trim() === '' ? undefined : Number(l.qty), receivedWeight: Number(l.weight) > 0 ? Number(l.weight) : undefined }));
+    const body: api.JobWorkLine[] = htOnly
+      ? lines.map((l) => ({ itemName: l.item, material: '', productId: HT_JOB_WORK_PRODUCT, receivedQty: Number(l.bags), receivedWeight: Number(l.weight), bags: Number(l.bags) }))
+      : lines.map((l) => ({ itemName: l.item, material: l.material, sizeMm: Number(l.size) > 0 ? Number(l.size) : undefined, productId: l.productId, receivedQty: l.qty.trim() === '' ? undefined : Number(l.qty), receivedWeight: Number(l.weight) > 0 ? Number(l.weight) : undefined }));
     // a typed job number only makes sense for a one-line receipt; several lines are numbered automatically
     const custom = lines.length === 1 ? doc.custom : undefined;
     const ok = await withDocNo(custom, () =>
@@ -465,7 +472,7 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
         },
         {
           title: 'Material received',
-          message: `${lines.length} line${lines.length === 1 ? '' : 's'} · ${totalKg} KG${totalQty ? ` · ${fmtNum(totalQty)} PCS` : ''}${blankQty ? ' (pieces counted at Cutting)' : ''} — ${lines.length === 1 ? 'a job card was' : `${lines.length} job cards were`} created at ${first?.label}.${scrapChk.used.length ? ` Scrap ${scrapChk.total.toFixed(3)} KG recorded.` : ''}`,
+          message: `${lines.length} line${lines.length === 1 ? '' : 's'} · ${totalKg} KG${totalQty ? (htOnly ? ` · ${fmtNum(totalQty)} bag${totalQty === 1 ? '' : 's'}` : ` · ${fmtNum(totalQty)} PCS`) : ''}${blankQty ? ' (pieces counted at Cutting)' : ''} — ${lines.length === 1 ? 'a job card was' : `${lines.length} job cards were`} created at ${first?.label}.${scrapChk.used.length ? ` Scrap ${scrapChk.total.toFixed(3)} KG recorded.` : ''}`,
         },
       ),
     );
@@ -510,23 +517,73 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
       </div>
 
       <div className="section-label">Items received</div>
-      {custKey && productsFor.length === 0 && (
+      {!htOnly && custKey && productsFor.length === 0 && (
         <div className="callout warn" style={{ marginBottom: 10 }}>
           No product in Product Master has <b>{f.customer}</b> as its Default Customer, so there is nothing to make it into. Set the Default Customer on the product first.
         </div>
       )}
+      {htOnly ? (
+        <div className="text-xs muted" style={{ marginBottom: 8 }}>Heat Treatment only: just the item, its weight and the number of bags. The job card counts bags, and the heat-treatment settings are entered at the Heat Treatment step.</div>
+      ) : (
       <div className="text-xs muted" style={{ marginBottom: 8 }}>
         {qtyOptional
           ? 'Weight (KG) is required. Cutting is ticked, so Qty (PCS) may stay blank — the pieces are counted when the bar is cut.'
           : 'Weight (KG) is required. Qty (PCS) is required too unless Cutting is ticked (then the pieces are counted at Cutting).'}
         {custKey ? ` Made into lists only ${f.customer}'s products.` : ''}
       </div>
+      )}
       <datalist id="jw-items">
         {['Round Bar', 'Hex Bar', 'Square Bar', 'Flat Bar', 'Billet', 'Forged Parts', 'Machined Parts'].map((x) => <option key={x} value={x} />)}
       </datalist>
       <datalist id="jw-materials">
         {materialHints.map((x) => <option key={x} value={x} />)}
       </datalist>
+      {htOnly ? (
+        <div className="table-wrap">
+          <table className="tbl form-tbl">
+            <thead>
+              <tr>
+                <th style={{ width: 34 }}>#</th>
+                <th style={{ minWidth: 220 }}>Item name *</th>
+                <th style={{ width: 150 }} className="r">Weight (KG) *</th>
+                <th style={{ width: 130 }} className="r">Bags *</th>
+                <th style={{ width: 40 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={i}>
+                  <td className="center muted">{i + 1}</td>
+                  <td>
+                    <input list="jw-items" value={l.item} onChange={(e) => setLine(i, { item: e.target.value })} placeholder="e.g. Brass Bush" />
+                    {errs[i] && <div className="text-xs" style={{ color: 'var(--crit)', marginTop: 4 }}>{errs[i]}</div>}
+                  </td>
+                  <td><input type="number" min="0" step="any" className="right" value={l.weight} onChange={(e) => setLine(i, { weight: e.target.value })} /></td>
+                  <td><input type="number" min="1" step="1" className="right" value={l.bags} onChange={(e) => setLine(i, { bags: e.target.value })} /></td>
+                  <td className="center">
+                    <button type="button" className="icon-btn danger" title="Remove this line" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => removeLine(i)}>
+                      <Trash2 size={15} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={2}>
+                  <button type="button" className="btn btn-sm btn-subtle" onClick={() => setLines((ls) => [...ls, blankLine()])}>
+                    <Plus size={14} /> Add Item
+                  </button>
+                </td>
+                <td className="r num strong">{totalKg ? `${totalKg} KG` : '—'}</td>
+                <td className="r num strong">{totalBags ? fmtNum(totalBags) : '—'}</td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      ) : (
+        <>
       <div className="table-wrap">
         <table className="tbl form-tbl">
           <thead>
@@ -595,6 +652,9 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
         </table>
       </div>
 
+        </>
+      )}
+
       <div className="section-label">Scrap / Rejection Return Details</div>
       <div className="text-xs muted" style={{ marginBottom: 8 }}>Optional — usually filled in later from Edit, when the scrap is weighed for return to the customer.</div>
       <ScrapBagsEditor rows={scrap} onChange={setScrap} lines={lines.map(lineLabel)} received={totalKg || undefined} />
@@ -610,9 +670,9 @@ export function JobWorkForm({ onClose }: { onClose: () => void }) {
       </div>
       <div className="form-grid three" style={{ marginTop: 16 }}>
         <Field label="Material" hint={src === 'own' ? (proc.cutting ? 'Our raw bar — issued oldest-first when Cutting starts' : "Our parts — taken from the product's stock in Product Master") : "The customer's — kept in Party Inventory, never in our stock"}>
-          <select value={src} onChange={(e) => setSource(e.target.value as 'customer' | 'own')}>
+          <select value={src} onChange={(e) => setSource(e.target.value as 'customer' | 'own')} disabled={htOnly}>
             <option value="customer">Customer's material</option>
-            <option value="own">Our material</option>
+            {!htOnly && <option value="own">Our material</option>}
           </select>
         </Field>
         <Field label="Quality Check">

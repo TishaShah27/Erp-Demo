@@ -265,16 +265,33 @@ export function payablesSpec(rows: SupplierPayable[], user: string): SheetSpec {
 }
 
 // ---------------------------------------------------------------- workflow
-export function jobWorkOutSpec(j: JobWorkOut, user: string): SheetSpec {
+/** a pack's weight: the weight typed for the bag / carton itself, else what its items weigh */
+const packWeight = (j: JobWorkOut, k: { packNo: number; weightKg?: number }) => k.weightKg ?? j.items.filter((x) => x.packNo === k.packNo).reduce((t, x) => t + (x.weightKg ?? 0), 0);
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** the quantity of some items as one number and one unit — or, with mixed units, "100 PCS + 20 KG" */
+function qtyCells(items: { qty: number; uom: string }[]): [SheetValue, string] {
+  const by = new Map<string, number>();
+  for (const x of items) by.set(x.uom, (by.get(x.uom) ?? 0) + x.qty);
+  const list = [...by.entries()];
+  if (list.length === 1) return [r3(list[0][1]), list[0][0]];
+  return [list.map(([u, q]) => `${r3(q)} ${u}`).join(' + '), ''];
+}
+
+/**
+ * The Job Work Out challan, in two formats (like the sales quotation):
+ *   · detailed — every bag / carton with each item inside it (and its weight and, once back, what came back)
+ *   · summary  — only the totals: how many bags, cartons and loose items, the total quantity and the total weight
+ */
+export function jobWorkOutSpec(j: JobWorkOut, user: string, mode: 'detailed' | 'summary' = 'detailed'): SheetSpec {
   const no = j.challanNo || j.outNo;
   const tot = totalQty(j.items);
   const back = j.status === 'Received';
   const status = j.status === 'Sent' ? 'With the party' : j.status === 'Received' ? 'Received back' : j.status;
   return {
-    filename: no,
+    filename: mode === 'summary' ? `${no}-summary` : no,
     sheet: no.slice(0, 31),
     form: FORM_FORMATS.jobWorkOut,
-    title: 'Job Work Out Delivery Challan',
+    title: mode === 'summary' ? 'Job Work Out Delivery Challan — Summary' : 'Job Work Out Delivery Challan',
     info: [
       [`Delivery Challan No :- ${no}`, `Date :- ${d(j.outDate)}`, `Entry No :- ${j.outNo}`],
       [`Given To :- ${party(j.vendor)}`, `Contact :- ${[j.contact, j.phone].filter(Boolean).join(' · ')}`, `Work to be done :- ${j.process}`],
@@ -284,7 +301,30 @@ export function jobWorkOutSpec(j: JobWorkOut, user: string): SheetSpec {
     // 6 sheet columns: the detail lines take 2 each, so no label is squeezed into a narrow column
     widths: [8, 30, 14, 14, 14, 14],
     blocks: [
-      j.packs.length > 0
+      mode === 'summary'
+        ? (() => {
+            const kinds = [...new Set(j.packs.map((k) => k.packType))];
+            const lines = [
+              ...kinds.map((kind) => {
+                const ks = j.packs.filter((k) => k.packType === kind);
+                const its = j.items.filter((x) => ks.some((k) => k.packNo === x.packNo));
+                const [q, u] = qtyCells(its);
+                return { label: `${kind === 'Other' ? 'Other packs' : kind === 'Bag' ? 'Bags' : kind === 'Carton' ? 'Cartons' : `${kind} packs`}`, count: ks.length, q, u, w: r3(ks.reduce((t, k) => t + packWeight(j, k), 0)) };
+              }),
+              ...(j.items.some((x) => !x.packNo) ? (() => { const its = j.items.filter((x) => !x.packNo); const [q, u] = qtyCells(its); return [{ label: 'Loose items', count: its.length, q, u, w: r3(its.reduce((t, x) => t + (x.weightKg ?? 0), 0)) }]; })() : []),
+            ];
+            const [tq, tu] = qtyCells(j.items);
+            const tw = r3(j.packs.reduce((t, k) => t + packWeight(j, k), 0) + j.items.filter((x) => !x.packNo).reduce((t, x) => t + (x.weightKg ?? 0), 0));
+            return {
+              headers: ['Sr. No.', 'Description', 'Count', 'Quantity', 'Unit', 'Weight (KG)'],
+              align: ['center', 'left', 'right', 'right', 'center', 'right'] as ('left' | 'center' | 'right')[],
+              rows: [
+                ...lines.map((l, i) => ({ cells: [i + 1, l.label, l.count, l.q, l.u, l.w || ''] as SheetValue[] })),
+                { cells: ['', 'Total', j.packs.length ? `${j.packs.length} pack${j.packs.length === 1 ? '' : 's'}` : `${j.items.length} item${j.items.length === 1 ? '' : 's'}`, tq, tu, tw || ''] as SheetValue[], bold: true },
+              ],
+            };
+          })()
+        : j.packs.length > 0
         ? (() => {
             // bags and cartons: each pack is a bold line (with its own weight) and the items inside it follow, numbered through the whole challan; loose items last
             let n = 0;
@@ -302,7 +342,7 @@ export function jobWorkOutSpec(j: JobWorkOut, user: string): SheetSpec {
               headers: ['Sr. No.', 'Pack / Item', 'Quantity', 'Unit', back ? 'Received' : 'Weight (KG)'],
               spans: [1, 2, 1, 1, 1],
               align: ['center', 'left', 'right', 'center', 'right'] as ('left' | 'center' | 'right')[],
-              rows: [...lines, ...(tot && j.items.length > 1 ? [{ cells: ['', `Total — ${j.packs.length} pack${j.packs.length === 1 ? '' : 's'}`, tot.qty, tot.uom, back ? j.items.reduce((t, x) => t + (x.receivedQty ?? x.qty), 0) : j.items.reduce((t, x) => t + (x.weightKg ?? 0), 0) || ''] as SheetValue[], bold: true }] : [])],
+              rows: [...lines, ...(tot && j.items.length > 1 ? [{ cells: ['', `Total — ${j.packs.length} pack${j.packs.length === 1 ? '' : 's'}`, tot.qty, tot.uom, back ? j.items.reduce((t, x) => t + (x.receivedQty ?? x.qty), 0) : r3(j.packs.reduce((t, k) => t + packWeight(j, k), 0) + j.items.filter((x) => !x.packNo).reduce((t, x) => t + (x.weightKg ?? 0), 0)) || ''] as SheetValue[], bold: true }] : [])],
             };
           })()
         : back
@@ -341,6 +381,7 @@ export function jobWorkOutSpec(j: JobWorkOut, user: string): SheetSpec {
     ],
     notes: [
       ...(j.remarks ? [`Remarks : ${j.remarks}`] : []),
+      ...(mode === 'summary' && back ? [`Received back : ${qtyCells(j.items.map((x) => ({ qty: x.receivedQty ?? x.qty, uom: x.uom })))[0]} ${qtyCells(j.items)[1]}`.trim()] : []),
       `Goods${j.cratesSent || j.boxesSent ? ', plastic crates and packing boxes' : ''} received by the party above in good condition; to be returned on or before the due date.`,
     ],
     checkedBy: user,

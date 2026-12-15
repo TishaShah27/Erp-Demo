@@ -56,6 +56,8 @@ export interface JobWork {
   /** migration 91: the receipt this line belongs to (the job number of its first line), and what came in */
   receiptNo?: string;
   itemName?: string; // e.g. Round Bar
+  /** heat-treatment-only receipt (migration 104): the bags received — the job card counts bags */
+  bags?: number;
   material?: string; // e.g. Brass
   sizeMm?: number;
   /** migration 99: received by weight with QTY left blank — receivedQty is an estimate (weight ÷ cut weight per piece); Cutting records the real count */

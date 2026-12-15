@@ -232,7 +232,15 @@ const toHardness = (r: Row): HardnessReport => ({
 /** Job-work batches; empty when migration 26 has not been run yet. */
 async function readJobWork(): Promise<Row[]> {
   try {
-    return await read('v_job_work', [['created_at', true]]);
+    const rows = await read('v_job_work', [['created_at', true]]);
+    // the bags of a heat-treatment-only receipt (migration 104; the view is not there before it)
+    const bags = new Map<string, number>();
+    try {
+      for (const b of await read('v_job_work_bags')) bags.set(String(b.job_no), Number(b.bags));
+    } catch {
+      /* before migration 104 there are no bags */
+    }
+    return rows.map((r) => ({ ...r, bags: bags.get(String(r.job_no)) ?? null }));
   } catch {
     return [];
   }
@@ -344,6 +352,7 @@ export async function loadERPState(): Promise<ERPState> {
         itemDescription: str(r.item_description),
         receivedQty: num0(r.received_qty),
         receivedWeight: num(r.received_weight),
+        bags: r.bags == null ? undefined : Number(r.bags),
         materialSource: r.material_source === 'own' ? 'own' : 'customer',
         processes: { cutting: !!r.do_cutting, forging: !!r.do_forging, trimming: !!r.do_trimming, heatTreatment: !!r.do_heat_treatment },
         qcRequired: !!r.qc_required,

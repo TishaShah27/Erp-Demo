@@ -1937,3 +1937,8 @@ select.bad, select.bad:disabled { border-color: var(--crit); box-shadow: 0 0 0 4
 
 .np-upload { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 label.btn.disabled { opacity: .55; pointer-events: none; }
+
+/* the download list of a document (DocMenu) */
+.doc-menu { position: fixed; z-index: 300; width: 224px; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); }
+.doc-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13.5px; cursor: pointer; }
+.doc-menu-item:hover, .doc-menu-item:focus-visible { background: var(--surface-3); outline: 0; }

@@ -12,6 +12,7 @@ import type { HardnessScale, Product } from '../store/types';
 import { DEFAULT_FLOW, entryStage, saveProductFlow, useProductFlows } from '../products/flow';
 import { addSemiStock, rawKey, semiKey, setStockMin, useStock } from '../stock/service';
 import { PartsAdjustModal } from '../components/AdjustModals';
+import { HT_JOB_WORK_PRODUCT } from '../jobwork/htItem';
 import { Badge, Empty, Field, JobLink, Modal, NumInput, PageHeader, Priority, rowTone, Search, Stepper, FilterMenu, Confirm } from '../components/ui';
 import { fmtDate, fmtDateTime, fmtNum, matches, plural } from '../components/format';
 import { DocButtons, ListButtons, listSpec, type ListDoc } from '../export/docOutput';
@@ -60,7 +61,7 @@ export function TraceabilityPage() {
                   { value: 'done', label: 'Dispatched', count: state.jobs.filter((j) => j.currentStage === 'dispatched').length },
                 ],
               },
-              { label: 'Product', value: productF, onChange: setProductF, options: [{ value: 'all', label: 'All products' }, ...state.products.map((p) => ({ value: p.id, label: p.name }))] },
+              { label: 'Product', value: productF, onChange: setProductF, options: [{ value: 'all', label: 'All products' }, ...state.products.filter((p) => p.id !== HT_JOB_WORK_PRODUCT || state.jobs.some((j) => j.productId === p.id)).map((p) => ({ value: p.id, label: p.name }))] },
               { label: 'Current stage', value: stageF, onChange: setStageF, options: [{ value: 'all', label: 'All stages' }, ...[...new Set(state.jobs.map((j) => j.currentStage))].map((s) => ({ value: s, label: STAGE_LABEL[s] ?? s }))] },
             ]}
           />
@@ -318,6 +319,7 @@ export function ProductsPage() {
   const shown = useMemo(
     () =>
       state.products
+        .filter((p) => p.id !== HT_JOB_WORK_PRODUCT) // the built-in heat-treatment job work item is not a product to maintain
         .filter((p) => fam === 'all' || (fam === ALL_STEEL ? /steel/i.test(materialFamily(p.material)) : materialFamily(p.material) === fam))
         .filter((p) => matches(q, p.name, p.code, searchableCol(p.dieNo, 'product.die_no'), searchable(p.defaultCustomer))),
     [state.products, q, fam],
