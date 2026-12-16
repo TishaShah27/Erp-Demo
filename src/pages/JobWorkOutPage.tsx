@@ -33,7 +33,7 @@ import { usePaged } from '../components/Pager';
 const PROCESSES = ['Cutting', 'Forging', 'Trimming', 'Heat Treatment', 'CNC Machining', 'VMC', 'Machining', 'Plating', 'Grinding', 'Other'];
 const UOMS = ['KG', 'PCS', 'SET']; // work is sent out by weight, so KG comes first
 /** what an item can be packed in; anything else is typed under Other */
-const PACKS = ['Bag', 'Carton'];
+const PACKS = ['Bag', 'Carton', 'Box'];
 const statusChip = { Sent: 'chip chip-run', Received: 'chip chip-up', Cancelled: 'chip chip-subtle' } as const;
 const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 const qtyText = (j: JobWorkOut) => {
@@ -813,6 +813,19 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
   // "Bag 1", "Bag 2", "Carton 1" … numbered within each kind
   const labels = packs.map((k, i) => `${k.type === 'Other' ? 'Pack' : k.type} ${packs.slice(0, i + 1).filter((x) => x.type === k.type).length}`);
   const weightTotal = Math.round(allItems.reduce((t, r) => t + (Number(r.weight) || 0), 0) * 1000) / 1000;
+  // the same item can sit in several bags / cartons / boxes: one subtotal per item (and unit) — Total Qty and Total Weight
+  const perItem = useMemo(() => {
+    const m = new Map<string, { item: string; uom: string; qty: number; kg: number }>();
+    for (const r of allItems) {
+      if (!r.item.trim()) continue;
+      const k = `${r.item.trim().toLowerCase()}|${r.uom}`;
+      const g = m.get(k) ?? { item: r.item.trim(), uom: r.uom, qty: 0, kg: 0 };
+      g.qty += Number(r.qty) || 0;
+      g.kg += Number(r.weight) || 0;
+      m.set(k, g);
+    }
+    return [...m.values()].map((g) => ({ ...g, qty: Math.round(g.qty * 1000) / 1000, kg: Math.round(g.kg * 1000) / 1000 }));
+  }, [allItems]);
   const count = (v: string) => (v.trim() === '' ? 0 : Number(v));
   const cs = count(f.cratesSent);
   const bs = count(f.boxesSent);
@@ -921,13 +934,16 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
         </div>
 
         <div className="section-label">Packing &amp; items</div>
-        <p className="muted text-sm" style={{ margin: '0 0 8px' }}>Choose what you are adding. A bag or carton holds items inside it; items that are not in one go under “Loose items”.</p>
+        <p className="muted text-sm" style={{ margin: '0 0 8px' }}>Choose what you are adding. A bag, carton or box holds items inside it; items that are not in one go under “Loose items”.</p>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-start', marginBottom: 14 }}>
           <button type="button" className="btn btn-primary" onClick={() => setPacks((l) => [...l, blankPack('Bag', loose[0]?.uom)])}>
             <Plus size={15} /> Add Bag
           </button>
           <button type="button" className="btn btn-primary" onClick={() => setPacks((l) => [...l, blankPack('Carton', loose[0]?.uom)])}>
             <Plus size={15} /> Add Carton
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => setPacks((l) => [...l, blankPack('Box', loose[0]?.uom)])}>
+            <Plus size={15} /> Add Box
           </button>
         </div>
 
@@ -957,7 +973,7 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
         ))}
 
         <div className={packs.length ? 'jwo-pack jwo-loose' : ''}>
-          {packs.length > 0 && <div className="jwo-pack-head"><b className="jwo-pack-name">Loose items</b><span className="muted text-sm">not in a bag or carton</span></div>}
+          {packs.length > 0 && <div className="jwo-pack-head"><b className="jwo-pack-name">Loose items</b><span className="muted text-sm">not in a bag, carton or box</span></div>}
           <ItemsTable rows={loose} setRows={setLoose} label="Loose" />
         </div>
 
@@ -968,6 +984,21 @@ function OutForm({ entry, items, onClose, onSaved }: { entry: JobWorkOut | null;
           {packs.length > 0 && <span>{packs.length} pack{packs.length === 1 ? '' : 's'}</span>}
           {weightTotal > 0 && <span>{fmtNum(weightTotal)} KG (items)</span>}
         </div>
+        {perItem.length > 0 && (
+          <table className="tbl compact jwo-peritem" style={{ marginTop: 8 }}>
+            <thead><tr><th>Item</th><th className="r">Total Qty</th><th>Unit</th><th className="r">Total Weight (KG)</th></tr></thead>
+            <tbody>
+              {perItem.map((x) => (
+                <tr key={`${x.item}|${x.uom}`}>
+                  <td className="strong">{x.item}</td>
+                  <td className="r num">{fmtNum(x.qty)}</td>
+                  <td>{x.uom}</td>
+                  <td className="r num">{x.kg > 0 ? fmtNum(x.kg) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
 
         <div className="section-label">Plastic crates & packing boxes</div>
         <div className="form-grid three">

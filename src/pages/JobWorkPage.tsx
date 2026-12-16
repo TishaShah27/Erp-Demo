@@ -488,7 +488,18 @@ function DoJobWorkForm({ onClose, receipt }: { onClose: () => void; receipt: Wor
         </div>
       </div>
 
-      <div className="section-label">Work to be done</div>
+      <div className="section-label">Work type</div>
+      <div className="seg" role="tablist" aria-label="Work type" style={{ marginBottom: 12 }}>
+        {([['cutting', 'Cutting'], ['forging', 'Forging'], ['heatTreatment', 'Heat Treatment']] as const).map(([k, label]) => {
+          const on = PROCESSES.every((x) => (x.key === k ? proc[x.key] : !proc[x.key]));
+          return (
+            <button key={k} type="button" role="tab" aria-selected={on} className={on ? 'on' : ''} onClick={() => setProc({ cutting: false, forging: false, trimming: false, heatTreatment: false, [k]: true })}>
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="section-label">Work to be done <span className="muted text-sm" style={{ fontWeight: 400 }}>— tick more than one if the parts go through several</span></div>
       <div className="check-row">
         {PROCESSES.map((x) => (
           <label key={x.key} className={`check ${proc[x.key] ? 'on' : ''}`}>

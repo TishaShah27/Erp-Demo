@@ -303,24 +303,26 @@ export function jobWorkOutSpec(j: JobWorkOut, user: string, mode: 'detailed' | '
     blocks: [
       mode === 'summary'
         ? (() => {
+            // Summary: each main ITEM with its combined quantity and weight (wherever it sits — in any bag, carton or box, or loose), then the packing
+            const by = new Map<string, { item: string; uom: string; qty: number; kg: number }>();
+            for (const x of j.items) {
+              const k = `${x.item.trim().toLowerCase()}|${x.uom}`;
+              const g = by.get(k) ?? { item: x.item.trim(), uom: x.uom, qty: 0, kg: 0 };
+              g.qty += x.qty;
+              g.kg += x.weightKg ?? 0;
+              by.set(k, g);
+            }
+            const lines = [...by.values()];
             const kinds = [...new Set(j.packs.map((k) => k.packType))];
-            const lines = [
-              ...kinds.map((kind) => {
-                const ks = j.packs.filter((k) => k.packType === kind);
-                const its = j.items.filter((x) => ks.some((k) => k.packNo === x.packNo));
-                const [q, u] = qtyCells(its);
-                return { label: `${kind === 'Other' ? 'Other packs' : kind === 'Bag' ? 'Bags' : kind === 'Carton' ? 'Cartons' : `${kind} packs`}`, count: ks.length, q, u, w: r3(ks.reduce((t, k) => t + packWeight(j, k), 0)) };
-              }),
-              ...(j.items.some((x) => !x.packNo) ? (() => { const its = j.items.filter((x) => !x.packNo); const [q, u] = qtyCells(its); return [{ label: 'Loose items', count: its.length, q, u, w: r3(its.reduce((t, x) => t + (x.weightKg ?? 0), 0)) }]; })() : []),
-            ];
+            const packText = kinds.map((kind) => { const c = j.packs.filter((k) => k.packType === kind).length; return `${c} ${kind === 'Other' ? 'pack' : kind === 'Bag' ? 'bag' : kind === 'Carton' ? 'carton' : kind === 'Box' ? 'box' : kind.toLowerCase()}${c === 1 ? '' : kind === 'Box' ? 'es' : 's'}`; }).join(', ');
             const [tq, tu] = qtyCells(j.items);
-            const tw = r3(j.packs.reduce((t, k) => t + packWeight(j, k), 0) + j.items.filter((x) => !x.packNo).reduce((t, x) => t + (x.weightKg ?? 0), 0));
+            const tw = r3(lines.reduce((t, g) => t + g.kg, 0));
             return {
-              headers: ['Sr. No.', 'Description', 'Count', 'Quantity', 'Unit', 'Weight (KG)'],
-              align: ['center', 'left', 'right', 'right', 'center', 'right'] as ('left' | 'center' | 'right')[],
+              headers: ['Sr. No.', 'Item', 'Total Quantity', 'Unit', 'Total Weight (KG)', 'Packing'],
+              align: ['center', 'left', 'right', 'center', 'right', 'left'] as ('left' | 'center' | 'right')[],
               rows: [
-                ...lines.map((l, i) => ({ cells: [i + 1, l.label, l.count, l.q, l.u, l.w || ''] as SheetValue[] })),
-                { cells: ['', 'Total', j.packs.length ? `${j.packs.length} pack${j.packs.length === 1 ? '' : 's'}` : `${j.items.length} item${j.items.length === 1 ? '' : 's'}`, tq, tu, tw || ''] as SheetValue[], bold: true },
+                ...lines.map((g, i) => ({ cells: [i + 1, g.item, r3(g.qty), g.uom, r3(g.kg) || '', i === 0 ? packText : ''] as SheetValue[] })),
+                { cells: ['', 'Total', tq, tu, tw || '', ''] as SheetValue[], bold: true },
               ],
             };
           })()

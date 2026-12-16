@@ -1986,12 +1986,17 @@ main.content:focus { outline: none; }
 .htc-fill { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .htc-fill label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .htc-fill .input { width: 74px; }
-.htc-grid { display: grid; grid-template-columns: minmax(260px, 300px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.htc-grid { display: grid; grid-template-columns: minmax(330px, 400px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.htc-table { min-width: 0; overflow: hidden; }
+.htc-table table { width: 100%; table-layout: fixed; }
+.htc-table th, .htc-table td { padding-left: 6px; padding-right: 6px; }
+.htc-table td:first-child, .htc-table th:first-child { width: 34px; text-align: center; }
+.htc-chart { min-width: 0; }
 .htc-table .input { width: 100%; }
 .htc-table .input.num { text-align: right; }
 .htc-types { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .htc-chart svg { display: block; width: 100%; height: auto; border: 1px solid var(--border); border-radius: 14px; }
-@media (max-width: 900px) { .htc-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1000px) { .htc-grid { grid-template-columns: 1fr; } }
 .inline-date { display: inline-flex; align-items: center; gap: 6px; }
 .inline-date .input { width: 150px; }
 .batch-list { display: grid; gap: 4px; }
