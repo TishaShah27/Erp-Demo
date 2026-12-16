@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { ArrowDownRight, ArrowUpRight, FileUp, Trash2, TrendingUp } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, FileUp, History, Trash2, TrendingUp } from 'lucide-react';
 import { currentUserName, useAccess } from '../auth/access';
 import { Confirm, Field, Modal } from '../components/ui';
 import { fmtDate, todayISO } from '../components/format';
 import { usePaged } from '../components/Pager';
 import { useStore } from '../store/StoreContext';
+import { ListButtons } from '../export/docOutput';
+import { FORM_FORMATS } from '../export/xlsxSheet';
 import { pdfToText } from './pdf';
 import { daysOld, deletePrice, parseCircular, savePrices, useMetalPrices, type MetalPrice, type PriceRow } from './service';
 
@@ -18,6 +20,7 @@ const inr = (v: number, d = 0) => '₹ ' + v.toLocaleString('en-IN', { maximumFr
 export function MetalPriceCard() {
   const p = useMetalPrices();
   const [open, setOpen] = useState(false);
+  const [hist, setHist] = useState(false);
   const age = p.date ? daysOld(p.date) : null;
   const stale = age !== null && age > 14;
 
@@ -35,6 +38,11 @@ export function MetalPriceCard() {
             </div>
           </div>
           {stale && <span className="chip chip-wait">check for a new circular</span>}
+          {p.items.length > 0 && (
+            <button className="btn btn-sm btn-subtle" onClick={() => setHist(true)} title="Date-wise NALCO prices">
+              <History size={14} /> History
+            </button>
+          )}
           <button className="btn btn-sm btn-subtle" onClick={() => setOpen(true)}>
             {p.grades.length ? 'All / update' : 'Enter prices'}
           </button>
@@ -58,8 +66,82 @@ export function MetalPriceCard() {
           </div>
         )}
       </div>
+      {hist && <HistoryModal items={p.items} onClose={() => setHist(false)} />}
       {open && <PriceModal items={p.items} error={p.error} onClose={() => setOpen(false)} onChanged={p.reload} />}
     </>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------ history
+/** the date-wise price of one grade: which price was in force from which date, and how it moved — to check an old quotation, sale or inspection */
+function HistoryModal({ items, onClose }: { items: MetalPrice[]; onClose: () => void }) {
+  const grades = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const i of items) if (!m.has(i.grade)) m.set(i.grade, i.description);
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [items]);
+  const [grade, setGrade] = useState(grades.find(([g]) => g === 'IE07')?.[0] ?? grades[0]?.[0] ?? '');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const all = useMemo(() => items.filter((i) => i.grade === grade).sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate)), [items, grade]);
+  const rows = all.filter((r) => (!from || r.effectiveDate >= from) && (!to || r.effectiveDate <= to)).map((r) => {
+    const before = all.find((x) => x.effectiveDate < r.effectiveDate);
+    const diff = before ? r.pricePerMt - before.pricePerMt : null;
+    return { r, diff, pct: before && before.pricePerMt ? (diff! / before.pricePerMt) * 100 : null };
+  });
+  const pg = usePaged(rows, [grade, from, to], 12);
+  const prices = rows.map((x) => x.r.pricePerMt);
+  return (
+    <Modal open onClose={onClose} size="lg" icon={History} title="NALCO price history" subtitle="The basic price in force from each date, newest first" footer={
+      <>
+        {rows.length > 0 && (
+          <ListButtons doc={() => ({
+            filename: `NALCO-${grade}-price-history`,
+            title: `NALCO Price History — ${grade}`,
+            form: FORM_FORMATS.report,
+            info: [[`Grade :- ${grade}`, `Description :- ${grades.find(([g]) => g === grade)?.[1] ?? ''}`]],
+            cols: [{ label: 'Effective from', key: 'date', kind: 'date' }, { label: '₹ per MT', key: 'mt', kind: 'num' }, { label: '₹ per kg', key: 'kg', kind: 'num' }, { label: 'Change (₹/MT)', key: 'diff', kind: 'num' }, { label: 'Change %', key: 'pct', kind: 'num' }, { label: 'Source', key: 'src', width: 22 }],
+            rows: rows.map((x) => ({ date: x.r.effectiveDate, mt: x.r.pricePerMt, kg: Math.round(x.r.pricePerMt) / 1000, diff: x.diff ?? '', pct: x.pct == null ? '' : Math.round(x.pct * 100) / 100, src: x.r.source })),
+          })} />
+        )}
+        <button className="btn" onClick={onClose}>Close</button>
+      </>
+    }>
+      <div className="form-grid three" style={{ marginBottom: 12 }}>
+        <Field label="Grade">
+          <select value={grade} onChange={(e) => setGrade(e.target.value)}>
+            {grades.map(([g, d]) => <option key={g} value={g}>{g}{d ? ` — ${d.replace(/^Aluminium /i, '')}` : ''}</option>)}
+          </select>
+        </Field>
+        <Field label="From"><input className="input" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></Field>
+        <Field label="To"><input className="input" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></Field>
+      </div>
+      {rows.length === 0 ? (
+        <div className="muted">No price saved for this grade in these dates.</div>
+      ) : (
+        <>
+          <div className="muted text-sm" style={{ marginBottom: 8 }}>
+            {rows.length} price{rows.length === 1 ? '' : 's'} · lowest {Math.min(...prices).toLocaleString('en-IN')} · highest {Math.max(...prices).toLocaleString('en-IN')} (₹ per MT)
+          </div>
+          <table className="tbl compact">
+            <thead><tr><th>Effective from</th><th className="r">₹ per MT</th><th className="r">₹ per kg</th><th className="r">Change</th><th className="r">%</th><th>Entered by</th></tr></thead>
+            <tbody>
+              {pg.rows.map(({ r, diff, pct }) => (
+                <tr key={r.id}>
+                  <td className="strong nowrap">{fmtDate(r.effectiveDate)}</td>
+                  <td className="r num">{r.pricePerMt.toLocaleString('en-IN')}</td>
+                  <td className="r num">{(r.pricePerMt / 1000).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                  <td className="r">{diff === null ? <span className="muted">first</span> : diff === 0 ? <span className="muted">no change</span> : <span className={diff > 0 ? 'loss' : 'good'}>{diff > 0 ? '▲' : '▼'} {Math.abs(diff).toLocaleString('en-IN')}</span>}</td>
+                  <td className="r num">{pct == null || diff === 0 ? '' : `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`}</td>
+                  <td>{r.createdBy || '—'}<div className="sub">{r.source}</div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {pg.pager}
+        </>
+      )}
+    </Modal>
   );
 }
 
