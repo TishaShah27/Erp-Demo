@@ -2031,3 +2031,7 @@ main.content:focus { outline: none; }
 .disp-sum b { font-size: 16px; color: var(--text); }
 .disp-net b { color: #1f8a82; }
 .disp-scrap-total b { color: #b45309; }
+
+/* number boxes have no up / down arrows (type the value; ↑ / ↓ move between the rows of a table like in Excel — see components/gridNav.ts) */
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
